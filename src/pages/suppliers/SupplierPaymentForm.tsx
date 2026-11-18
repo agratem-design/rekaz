@@ -5,11 +5,11 @@ import { Wand2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { SidePanel, confirmDiscard } from '@/components/SidePanel'
 import { TreasuryPicker } from '@/components/TreasuryPicker'
-import { PartyPicker, financeKeys } from '@/components/pickers'
+import { ClientProjectPicker, PartyPicker, ProjectPaymentSplit, financeKeys } from '@/components/pickers'
 import { Button, EmptyState, Field, Input, KeyValue, Money, Select, Textarea } from '@/components/ui'
 import { formatDate, formatMoney, todayISO } from '@/lib/format'
 import { options, paymentMethodLabels } from '@/lib/labels'
-import { newKey, useProjectsFinancials } from '@/lib/queries'
+import { newKey, projectLabel, useProjectsFinancials } from '@/lib/queries'
 import { errorMessage, supabase, type Enums } from '@/lib/supabase'
 import { useSupplierProjects } from '../payments/settlementData'
 import { PrintOptions } from '../receipts/ReceiptForm'
@@ -19,8 +19,10 @@ import { purchaseKindLabels, usePurchases } from '../purchases/purchaseData'
 export function SupplierPaymentForm({ open, onClose, supplierId, purchaseId, treasuryId, projectId, defaultAmount }: { open: boolean; onClose: () => void; supplierId?: string; purchaseId?: string; treasuryId?: string; projectId?: string; defaultAmount?: number }) {
   const qc = useQueryClient()
   const projects = useProjectsFinancials()
-  const project = projectId ? (projects.data ?? []).find((p) => p.id === projectId) : undefined
   const [supplier, setSupplier] = useState(supplierId ?? '')
+  // المشروع: ثابت عند الفتح من حساب المشروع، أو يختاره المستخدم (صاحب المشروع ثم اسمه)
+  const [proj, setProj] = useState(projectId ?? '')
+  const project = proj ? (projects.data ?? []).find((p) => p.id === proj) : undefined
   const [amount, setAmount] = useState('')
   const [date, setDate] = useState(todayISO())
   const [method, setMethod] = useState<Enums<'payment_method'>>('cash')
@@ -35,12 +37,13 @@ export function SupplierPaymentForm({ open, onClose, supplierId, purchaseId, tre
   const [printId, setPrintId] = useState<string | null>(null)
   const purchases = usePurchases({ supplierId: supplier || undefined })
   const open_ = (purchases.data ?? []).filter((p) => p.status === 'posted' && p.kind !== 'return' && p.remaining > 0).sort((a, b) => a.invoice_date.localeCompare(b.invoice_date))
-  const onProject = useSupplierProjects({ supplierId: supplier || undefined, projectId }, Boolean(projectId && supplier))
+  const onProject = useSupplierProjects({ supplierId: supplier || undefined, projectId: proj || undefined }, Boolean(proj && supplier))
   const projectDue = Number(onProject.data?.[0]?.balance_due ?? 0)
 
   useEffect(() => {
     if (!open) return
     setSupplier(supplierId ?? '')
+    setProj(projectId ?? '')
     setAmount(defaultAmount ? String(defaultAmount) : '')
     setDate(todayISO())
     setMethod('cash')
@@ -51,7 +54,7 @@ export function SupplierPaymentForm({ open, onClose, supplierId, purchaseId, tre
     setKey(newKey())
     setDirty(false)
     setErrors({})
-  }, [open, supplierId, treasuryId, defaultAmount])
+  }, [open, supplierId, treasuryId, defaultAmount, projectId])
 
   // فاتورة محددة مسبقاً: نملأ المبلغ بالمتبقي عليها
   useEffect(() => {
@@ -95,8 +98,8 @@ export function SupplierPaymentForm({ open, onClose, supplierId, purchaseId, tre
     if (Object.keys(e).length) return
     setBusy(true)
     const shared = { p_key: key, p_supplier_id: supplier, p_treasury_id: treasury, p_amount: amt, p_date: date, p_method: method, p_reference: (reference.trim() || null) as string, p_notes: (notes.trim() || null) as string }
-    const { data, error } = projectId
-      ? await supabase.rpc('pay_supplier_on_project', { ...shared, p_project_id: projectId })
+    const { data, error } = proj
+      ? await supabase.rpc('pay_supplier_on_project', { ...shared, p_project_id: proj })
       : await supabase.rpc('pay_supplier', {
           ...shared,
           p_allocations: Object.entries(alloc)
@@ -105,7 +108,7 @@ export function SupplierPaymentForm({ open, onClose, supplierId, purchaseId, tre
         })
     setBusy(false)
     if (error) return toast.error(errorMessage(error)) // المفتاح يبقى؛ إعادة المحاولة لا تكرر الدفعة
-    const extra = projectId ? Math.round((amt - Math.max(projectDue, 0)) * 1000) / 1000 : advance
+    const extra = proj ? Math.round((amt - Math.max(projectDue, 0)) * 1000) / 1000 : advance
     toast.success(extra > 0 ? `تم تسجيل الدفعة، وبقي ${formatMoney(extra)} د.ل مقدماً للمورد` : 'تم تسجيل الدفعة')
     for (const k of financeKeys) qc.invalidateQueries({ queryKey: [k] })
     setPrintId(data as string)
@@ -119,7 +122,7 @@ export function SupplierPaymentForm({ open, onClose, supplierId, purchaseId, tre
         open={open}
         size="lg"
         title="سداد دفعة للمورد"
-        description={project ? `على مشروع «${project.name}» دون اختيار فاتورة: تغطي فواتيره فيه من الأقدم، والزيادة تبقى مقدماً على المشروع.` : 'تخفض مستحق المورد وتخصم من الخزينة. لا تغيّر تكلفة أي مشروع.'}
+        description={project ? `على مشروع «${projectLabel(project)}» دون اختيار فاتورة: تغطي فواتيره فيه من الأقدم، والزيادة تبقى مقدماً على المشروع.` : 'تخفض مستحق المورد وتخصم من الخزينة. لا تغيّر تكلفة أي مشروع.'}
         dirty={dirty}
         onClose={onClose}
         footer={
@@ -149,6 +152,7 @@ export function SupplierPaymentForm({ open, onClose, supplierId, purchaseId, tre
         </div>}>
         <Section title="الدفعة">
           <PartyPicker table="suppliers" value={supplier} onChange={(id) => (setSupplier(id), setAlloc({}), touch())} error={errors.supplier} disabled={Boolean(supplierId)} />
+          {!purchaseId && <ClientProjectPicker projectId={proj} disabled={Boolean(projectId)} generalLabel="بدون مشروع: على حساب المورد العام" onChange={(id) => (setProj(id), setAlloc({}), setTreasury(treasuryId ?? ''), touch())} />}
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="مبلغ الدفعة (د.ل)" required error={errors.amount}>
               <Input type="number" dir="ltr" step="0.001" min={0} inputMode="decimal" className="h-11 text-lg font-semibold" value={amount} onChange={(e) => (setAmount(e.target.value), touch())} />
@@ -172,8 +176,8 @@ export function SupplierPaymentForm({ open, onClose, supplierId, purchaseId, tre
           <TreasuryPicker label="الخزينة المخصوم منها" value={treasury} onChange={(id) => (setTreasury(id), touch())} domain={domain} required error={errors.treasury} need={amt || undefined} />
         </Section>
 
-        <Section title={project ? 'الملاحظات' : 'التوزيع على الفواتير المفتوحة'}>
-          {project ? null : !supplier ? (
+        <Section title={project ? 'السداد والدفعة على الحساب' : 'التوزيع على الفواتير المفتوحة'}>
+          {project ? (supplier ? <ProjectPaymentSplit due={projectDue} amount={amt} party="المورد" /> : <p className="text-sm text-muted">اختر المورد لعرض مستحقه في هذا المشروع.</p>) : !supplier ? (
             <p className="text-sm text-muted">اختر المورد لعرض فواتيره غير المسددة.</p>
           ) : !open_.length ? (
             <EmptyState title="لا توجد فواتير مفتوحة لهذا المورد">المبلغ كاملاً يُسجَّل دفعة مقدمة تظهر في رصيد المورد حتى توزَّع لاحقاً.</EmptyState>
@@ -196,7 +200,7 @@ export function SupplierPaymentForm({ open, onClose, supplierId, purchaseId, tre
                       </div>
                       <div className="text-xs text-muted">
                         <span className="num">{formatDate(p.invoice_date)}</span>
-                        {p.projects?.name ? ` · ${p.projects.name}` : ' · عامة'} · المتبقي <Money value={p.remaining} />
+                        {p.projects?.name ? ` · ${projectLabel(p.projects)}` : ' · عامة'} · المتبقي <Money value={p.remaining} />
                       </div>
                     </div>
                     <Input

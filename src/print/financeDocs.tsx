@@ -4,6 +4,7 @@ import { formatDate, formatMoney } from '@/lib/format'
 import { paymentMethodLabels, rateUnitLabels } from '@/lib/labels'
 import { AmountBox, InfoGrid, PrintDocument, PrintSection, PrintTable, Signatures } from './PrintDocument'
 import type { Company, PrintSettings } from './printSettings'
+import { describeStored, type StoredLine } from '@/components/TakeoffEditor'
 
 export type Loaded = { title: string; number?: string; render: (company: Company, s: PrintSettings) => ReactNode }
 export type Loader = (id: string, params: URLSearchParams) => Promise<Loaded>
@@ -472,6 +473,31 @@ export const financeLoaders: Record<string, Loader> = {
                   rows={g.rows}
                   totals={[{ label: `مجموع ${g.title}`, value: formatMoney(sub) }]}
                 />
+                {g.rows.filter((x) => Array.isArray(x.takeoff) && x.takeoff.length > 0).map((x) => {
+                  const lines = (x.takeoff as StoredLine[]).map(describeStored)
+                  const dims = (['length', 'width', 'height'] as const).filter((d) => lines.some((l) => l[d] != null))
+                  const dimLabel = { length: 'الطول', width: 'العرض', height: 'الارتفاع' }
+                  const n = g.rows.indexOf(x) + 1
+                  return (
+                    <div key={x.id} style={{ marginTop: '4mm' }}>
+                      <p className="text-[10pt] font-semibold">
+                        طريقة حساب العمل رقم {n}: {x.project_items?.name ?? workText(x.description) ?? ''} — الكمية = العدد × {dims.map((d) => dimLabel[d]).join(' × ')}{dims.length ? ' × ' : ''}المعامل{x.follows_item ? ' (نفس كمية البند)' : ''}
+                      </p>
+                      <PrintTable
+                        columns={[
+                          { label: 'م', width: '9mm', align: 'center', render: (_l, i) => <span className="num">{i + 1}</span> },
+                          { label: 'البيان', render: (l) => <span>{l.label || '—'}{l.deduct && <span className="text-[9pt] text-muted"> (خصم)</span>}</span> },
+                          { label: 'العدد', width: '16mm', align: 'center', render: (l) => <span className="num">{l.count}</span> },
+                          ...dims.map((d) => ({ label: dimLabel[d], width: '18mm', align: 'center' as const, render: (l: (typeof lines)[number]) => <span className="num">{l[d] ?? '—'}</span> })),
+                          { label: 'المعامل', width: '18mm', align: 'center', render: (l) => <span className="num">{l.factor}</span> },
+                          { label: 'الكمية', width: '24mm', align: 'end', render: (l) => <span className="num" dir="ltr">{formatMoney(l.quantity)}</span> },
+                        ]}
+                        rows={lines}
+                        totals={[{ label: 'مجموع الحصر = الكمية المنجزة', value: <span className="num" dir="ltr">{formatMoney(x.quantity)}</span> }]}
+                      />
+                    </div>
+                  )
+                })}
               </PrintSection>
             )
           })}

@@ -67,6 +67,12 @@ export function WorkTable({ phaseId, itemId, technicianId, projectId, onNew }: {
           render: (w) => (
             <span className="num text-xs text-muted">
               {formatMoney(w.quantity)} {rateUnitLabels[w.rate_unit]} × {formatMoney(w.rate)}
+              {Array.isArray(w.takeoff) && w.takeoff.length > 0 && (
+                <span className="ms-1 rounded bg-surface-2 px-1.5 py-0.5" title={(w.takeoff as { label?: string; count: number; length?: number; width?: number; height?: number; deduct?: boolean }[]).map((l) => `${l.deduct ? '(خصم) ' : ''}${l.label ?? 'سطر'}: ${[l.count, l.length, l.width, l.height].filter((v) => v != null).join(' × ')}`).join('\n')}>
+                  حصر {w.takeoff.length}
+                </span>
+              )}
+              {w.follows_item && <span className="ms-1 rounded bg-accent-soft px-1.5 py-0.5" title="الكمية تتبع كمية البند وتتحدث تلقائياً">مرتبط بالبند</span>}
             </span>
           ),
         },

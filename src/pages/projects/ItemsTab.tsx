@@ -415,6 +415,7 @@ function ItemsTable({
               <td className="num border-b border-line px-3 py-2 text-center text-xs text-muted">{n + 1}</td>
               <td className="border-b border-line px-3 py-2">
                 <div className="font-medium">{i.name}</div>
+                {Array.isArray(i.takeoff) && i.takeoff.length > 0 && <Badge tone="neutral">حصر {i.takeoff.length} أسطر</Badge>}
                 {(missing.get(i.id) ?? 0) > 0 && <Badge tone="amber">فنيون ناقصون {missing.get(i.id)}</Badge>}
               </td>
               <td className="border-b border-line px-3 py-2 whitespace-nowrap">

@@ -1323,6 +1323,7 @@ export type Database = {
       }
       project_items: {
         Row: {
+          takeoff: Json
           catalog_item_id: string | null
           created_at: string
           description: string | null
@@ -1343,6 +1344,7 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          takeoff?: Json
           catalog_item_id?: string | null
           created_at?: string
           description?: string | null
@@ -1363,6 +1365,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          takeoff?: Json
           catalog_item_id?: string | null
           created_at?: string
           description?: string | null
@@ -2263,6 +2266,8 @@ export type Database = {
       }
       technician_work: {
         Row: {
+          follows_item: boolean
+          takeoff: Json
           amount: number | null
           created_at: string
           created_by: string | null
@@ -2283,6 +2288,8 @@ export type Database = {
           work_date: string
         }
         Insert: {
+          follows_item?: boolean
+          takeoff?: Json
           amount?: number | null
           created_at?: string
           created_by?: string | null
@@ -2303,6 +2310,8 @@ export type Database = {
           work_date: string
         }
         Update: {
+          follows_item?: boolean
+          takeoff?: Json
           amount?: number | null
           created_at?: string
           created_by?: string | null
@@ -3248,6 +3257,7 @@ export type Database = {
         Args: {
           p_date: string
           p_description?: string
+          p_follow_item?: boolean
           p_item_id?: string
           p_key: string
           p_phase_id?: string
@@ -3255,6 +3265,7 @@ export type Database = {
           p_quantity: number
           p_rate: number
           p_rate_unit: Database["public"]["Enums"]["rate_unit"]
+          p_takeoff?: Json
           p_technician_id: string
         }
         Returns: string

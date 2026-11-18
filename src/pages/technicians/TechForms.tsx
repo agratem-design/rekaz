@@ -4,11 +4,12 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { SidePanel, confirmDiscard } from '@/components/SidePanel'
 import { TreasuryPicker } from '@/components/TreasuryPicker'
-import { PartyPicker, ProjectRefPicker, financeKeys, useTechnicians } from '@/components/pickers'
-import { Button, Field, Input, KeyValue, Money, Select, Textarea } from '@/components/ui'
+import { TakeoffEditor, blankLine, fromStored, storedDims, takeoffModes, takeoffTotal, toStored, type TakeoffLine } from '@/components/TakeoffEditor'
+import { ClientProjectPicker, PartyPicker, ProjectPaymentSplit, ProjectRefPicker, financeKeys, useTechnicians } from '@/components/pickers'
+import { Button, Checkbox, Field, Input, KeyValue, Money, Select, Textarea } from '@/components/ui'
 import { formatMoney, todayISO } from '@/lib/format'
 import { options, paymentMethodLabels, rateUnitLabels } from '@/lib/labels'
-import { newKey, useProjectsFinancials } from '@/lib/queries'
+import { newKey, projectLabel, useProjectsFinancials } from '@/lib/queries'
 import { errorMessage, supabase, type Enums } from '@/lib/supabase'
 import { PrintOptions } from '../receipts/ReceiptForm'
 import { useTechnicianProjects } from '../payments/settlementData'
@@ -32,6 +33,9 @@ export function WorkForm({ phaseId, open, onClose, technicianId, projectId, item
     quantity: '',
     rate: '',
     description: '',
+    takeoff: [] as TakeoffLine[],
+    takeoff_mode: 'area',
+    follow_item: false,
   })
   const [f, setF] = useState(blank)
   const [key, setKey] = useState(newKey)
@@ -77,14 +81,42 @@ export function WorkForm({ phaseId, open, onClose, technicianId, projectId, item
     setDirty(true)
     setErrors({})
   }
-  const amount = Math.round((Number(f.quantity) || 0) * (Number(f.rate) || 0) * 1000) / 1000
+  // حصر البند المختار: يُنسخ للفني ثم تُعدَّل الأعداد أو المعاملات حسب ما أنجزه وحسب اتفاقه
+  const itemTakeoff = useQuery({
+    queryKey: ['project_items', 'takeoff', f.item_id],
+    enabled: Boolean(open && f.item_id),
+    queryFn: async () => {
+      const { data, error } = await supabase.from('project_items').select('takeoff, cubic_factor, name, quantity').eq('id', f.item_id).single()
+      if (error) throw error
+      return data
+    },
+  })
+  const itemLines = Array.isArray(itemTakeoff.data?.takeoff) ? itemTakeoff.data.takeoff : []
+  const copyItemTakeoff = () => {
+    const dims = storedDims(itemTakeoff.data?.takeoff)
+    const cubic = Number(itemTakeoff.data?.cubic_factor ?? 1)
+    const mode = takeoffModes.find((m) => m.dims.length === dims.length)?.key ?? 'area'
+    // معامل التكعيب العام للبند يُدمج في معامل كل سطر حتى يطابق المجموع كمية البند
+    const lines = fromStored(itemTakeoff.data?.takeoff).map((l) => ({ ...l, factor: String(Math.round(Number(l.factor || 1) * cubic * 1e6) / 1e6) }))
+    set({ takeoff: lines, takeoff_mode: mode })
+  }
+  // حصر الفني: الكمية المنجزة = مجموع أسطر الحصر (يتحقق الخادم من نفس المعادلة)
+  const takeoffDims = takeoffModes.find((m) => m.key === f.takeoff_mode)?.dims ?? []
+  // مرتبط بكمية البند: كمية الفني = كمية البند النهائية، وتتحدث تلقائياً عند تغيّر البند
+  const follow = f.follow_item && Boolean(f.item_id)
+  const itemQty = Number(itemTakeoff.data?.quantity ?? 0)
+  const hasTakeoff = !follow && f.takeoff.length > 0
+  const takeoffQty = hasTakeoff ? takeoffTotal(f.takeoff, takeoffDims) : null
+  const quantity = follow ? itemQty : hasTakeoff ? (takeoffQty ?? 0) : Number(f.quantity) || 0
+  const amount = Math.round(quantity * (Number(f.rate) || 0) * 1000) / 1000
 
   const submit = async () => {
     const e: Record<string, string> = {}
     if (!f.technician_id) e.technician = 'اختر الفني'
     if (!f.project_id) e.project = 'المشروع مطلوب'
     if (!f.rate_unit) e.rate_unit = 'اختر طريقة الحساب'
-    if (!(Number(f.quantity) > 0)) e.quantity = 'أدخل الكمية المنجزة'
+    if (hasTakeoff && takeoffQty === null) e.takeoff = 'أكمل العدد والأبعاد في كل سطر حصر'
+    else if (!(quantity > 0)) e[hasTakeoff ? 'takeoff' : 'quantity'] = hasTakeoff ? 'مجموع الحصر بعد الخصومات يجب أن يكون موجباً' : 'أدخل الكمية المنجزة'
     if (f.rate === '' || Number(f.rate) < 0) e.rate = 'أدخل السعر'
     setErrors(e)
     if (Object.keys(e).length) return
@@ -95,11 +127,14 @@ export function WorkForm({ phaseId, open, onClose, technicianId, projectId, item
       p_project_id: f.project_id,
       p_date: f.date,
       p_rate_unit: f.rate_unit as Enums<'rate_unit'>,
-      p_quantity: Number(f.quantity),
+      p_quantity: quantity,
+      p_takeoff: hasTakeoff ? toStored(f.takeoff, takeoffDims) : [],
       p_rate: Number(f.rate),
       p_phase_id: (f.phase_id || null) as string,
       p_item_id: (f.item_id || null) as string,
       p_description: (f.description.trim() || null) as string,
+      // يُرسل فقط عند الربط، فيبقى التسجيل العادي متوافقاً
+      ...(follow ? { p_follow_item: true } : {}),
     })
     setBusy(false)
     if (error) return toast.error(errorMessage(error))
@@ -130,7 +165,7 @@ export function WorkForm({ phaseId, open, onClose, technicianId, projectId, item
     >
       <EntryLayout summary={<div className="space-y-3">
         <p className="font-semibold">{(techs.data ?? []).find((t) => t.id === f.technician_id)?.name ?? 'اختر الفني'}</p>
-        <KeyValue label="الكمية المنجزة">{Number(f.quantity) || 0}</KeyValue>
+        <KeyValue label="الكمية المنجزة">{quantity}</KeyValue>
         <KeyValue label="السعر"><Money value={Number(f.rate) || 0} /></KeyValue>
         <div className="border-t border-line pt-4"><span className="text-sm text-muted">المستحق للفني</span><Money value={amount} className="mt-2 block text-2xl font-semibold" /></div>
         <p className="text-xs leading-6 text-muted">تسجيل المستحق لا يصرف مبلغًا من الخزينة. السداد له عملية مستقلة.</p>
@@ -157,18 +192,46 @@ export function WorkForm({ phaseId, open, onClose, technicianId, projectId, item
               ))}
             </Select>
           </Field>
-          <Field label="الكمية المنجزة" required error={errors.quantity} hint="أيام، ساعات، أمتار، قطع…">
-            <Input type="number" dir="ltr" step="0.001" min={0} value={f.quantity} onChange={(e) => set({ quantity: e.target.value })} />
+          <Field label="الكمية المنجزة" required error={errors.quantity} hint={follow ? 'من كمية البند وتتحدث معها' : hasTakeoff ? 'محسوبة من حصر الفني أدناه' : 'أيام، ساعات، أمتار، قطع…'}>
+            <Input type="number" dir="ltr" step="0.001" min={0} value={follow ? itemQty : hasTakeoff ? (takeoffQty ?? '') : f.quantity} disabled={follow || hasTakeoff} onChange={(e) => set({ quantity: e.target.value })} />
           </Field>
           <Field label="السعر (د.ل)" required error={errors.rate} hint={rateHint}>
             <Input type="number" dir="ltr" step="0.001" min={0} value={f.rate} onChange={(e) => set({ rate: e.target.value })} />
           </Field>
         </div>
+        {f.item_id && (
+          <div className="rounded-lg border border-line px-4 py-3">
+            <Checkbox label="كمية الفني = كمية البند (تتحدث تلقائياً إذا تغيّر البند)" checked={f.follow_item} onChange={(v) => set({ follow_item: v })} />
+            {follow && <p className="mt-2 text-xs leading-6 text-muted">عند تعديل كمية البند أو حصره أو معامل تكعيبه، يُلغى سجل الفني بسبب مكتوب ويُسجَّل بالكمية الجديدة بنفس السعر، فيتغير مستحقه فوراً. تعديل العمل يدوياً لاحقاً يفك الربط.</p>}
+          </div>
+        )}
         <div className="rounded-lg bg-surface-2 px-4 py-2">
           <KeyValue label="المستحق للفني">
             <Money value={amount} className="text-base font-semibold" />
           </KeyValue>
         </div>
+      </Section>
+      <Section title="حصر الفني (اختياري)" description="قِس ما أنجزه الفني فعلاً سطراً سطراً (غرفة، حائط، سقف…). كل سطر = العدد × الأبعاد × معامل الفني لهذا العنصر، وعلّم «خصم» للفتحات. المجموع يصبح الكمية المنجزة ويُطبع في فاتورة الفني.">
+        {follow ? <p className="text-sm text-muted">مرتبط بكمية البند: يُطبع حصر البند نفسه في فاتورة الفني.</p> : <>
+        {itemLines.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-2 px-3 py-2 text-sm">
+            <span>للبند «{itemTakeoff.data?.name}» حصر من {itemLines.length} أسطر. انسخه ثم عدّل العدد أو معامل الفني إن اختلف.</span>
+            <Button variant="secondary" size="sm" onClick={copyItemTakeoff}>{hasTakeoff ? 'استبدال بحصر البند' : 'نسخ حصر البند'}</Button>
+          </div>
+        )}
+        {hasTakeoff ? (
+          <>
+            <Field label="نوع الحصر">
+              <Select value={f.takeoff_mode} onChange={(e) => set({ takeoff_mode: e.target.value })}>
+                {takeoffModes.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
+              </Select>
+            </Field>
+            <TakeoffEditor lines={f.takeoff} dims={takeoffDims} error={errors.takeoff} onChange={(takeoff) => set({ takeoff })} />
+          </>
+        ) : (
+          <Button variant="secondary" size="sm" onClick={() => set({ takeoff: [blankLine()], takeoff_mode: f.rate_unit === 'piece' || f.rate_unit === 'day' || f.rate_unit === 'hour' ? 'count' : 'area' })}>بدء حصر الفني بدل الكمية المباشرة</Button>
+        )}
+        </>}
       </Section>
       </EntryLayout>
     </SidePanel>
@@ -249,7 +312,7 @@ export function TechCashForm({ open, onClose, technicianId, projectId, direction
         workspace
         open={open}
         title={pay ? 'صرف دفعة لفني' : 'استلام مبلغ من فني'}
-        description={pay ? 'تخفض مستحق الفني وتخصم من الخزينة. اختر المشروع لتُحسب في حسابه هناك، أو اتركها على حسابه العام.' : 'إرجاع زائد أو وديعة من الفني: تُضاف للخزينة وتزيد مستحقه'}
+        description={pay ? `اختر العميل ثم المشروع الذي تُصرف له الدفعة: تُسدد مستحقات الفني فيه أولاً والزيادة دفعة على الحساب لنفس المشروع.${project ? ` (${projectLabel(project)})` : ''}` : 'إرجاع زائد أو وديعة من الفني: تُضاف للخزينة وتزيد مستحقه'}
         dirty={dirty}
         onClose={onClose}
         footer={
@@ -276,11 +339,6 @@ export function TechCashForm({ open, onClose, technicianId, projectId, direction
             <KeyValue label={due >= 0 ? 'المستحق للفني حالياً' : 'مقدم عند الفني'}>
               <Money value={Math.abs(due)} className="font-semibold" />
             </KeyValue>
-            {pay && f.project_id && (
-              <KeyValue label={`رصيده في ${project?.name ?? 'هذا المشروع'}`}>
-                <Money value={projectDue} className="font-semibold" />
-              </KeyValue>
-            )}
           </div>
         )}
         <div className="grid gap-4 sm:grid-cols-2">
@@ -299,19 +357,13 @@ export function TechCashForm({ open, onClose, technicianId, projectId, direction
               ))}
             </Select>
           </Field>
-          {pay && (
-            <Field label="المشروع">
-              <Select value={f.project_id} disabled={Boolean(projectId)} onChange={(e) => set({ project_id: e.target.value, treasury_id: '' })}>
-                <option value="">— على حساب الفني العام —</option>
-                {(projects.data ?? []).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          )}
         </div>
+        {pay && (
+          <>
+            <ClientProjectPicker projectId={f.project_id} disabled={Boolean(projectId)} generalLabel="بدون مشروع: على حساب الفني العام" onChange={(id) => set({ project_id: id, treasury_id: '' })} />
+            {f.technician_id && f.project_id && <ProjectPaymentSplit due={projectDue} amount={Number(f.amount) || 0} party="الفني" />}
+          </>
+        )}
         <TreasuryPicker label={pay ? 'الخزينة المخصوم منها' : 'الخزينة المستلمة'} value={f.treasury_id} onChange={(id) => set({ treasury_id: id })} domain={pay ? (project?.project_type ?? null) : null} required error={errors.treasury} need={pay ? Number(f.amount) || undefined : undefined} />
         </EntryCard>
         <EntryDetails title="ملاحظات إضافية (اختياري)">

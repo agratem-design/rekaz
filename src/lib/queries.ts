@@ -113,3 +113,11 @@ export function newKey() {
   const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
+
+// اسم صاحب المشروع ثم اسم المشروع (في نماذج الدفعات للفنيين والموردين)
+export function projectLabel(p: { name: string; clients?: { name: string } | null }) {
+  return p.clients?.name ? `${p.clients.name} — ${p.name}` : p.name
+}
+export function byProjectLabel<T extends { name: string; clients?: { name: string } | null }>(list: T[]) {
+  return [...list].sort((a, b) => projectLabel(a).localeCompare(projectLabel(b), 'ar'))
+}

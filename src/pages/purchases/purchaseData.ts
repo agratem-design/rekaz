@@ -8,7 +8,7 @@ export function usePurchases(filter: { projectId?: string; supplierId?: string }
     queryFn: async () => {
       let q = supabase
         .from('purchases')
-        .select('*, suppliers(name), projects(name, project_type), project_phases(name, reference_number), project_items(name)')
+        .select('*, suppliers(name), projects(name, project_type, clients(name)), project_phases(name, reference_number), project_items(name)')
         .order('invoice_date', { ascending: false })
         .order('created_at', { ascending: false })
       if (filter.projectId) q = q.eq('project_id', filter.projectId)

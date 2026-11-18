@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Undo2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/auth/AuthProvider'
-import { usePhases, useProjectsFinancials } from '@/lib/queries'
+import { byProjectLabel, projectLabel, usePhases, useProjectsFinancials } from '@/lib/queries'
 import { errorMessage, supabase } from '@/lib/supabase'
 import { askReason, Modal } from './dialog'
 import { Badge, Button, Field, Input, Money, Select } from './ui'
@@ -193,11 +193,11 @@ export function ProjectRefPicker({
       <Field label="المشروع" required={!optionalProject} error={error}>
         <Select value={projectId} disabled={fixedProject} onChange={(e) => onChange({ projectId: e.target.value, phaseId: '', itemId: '' })}>
           <option value="">{optionalProject ? '— عام (بلا مشروع) —' : '— اختر المشروع —'}</option>
-          {(projects.data ?? [])
+          {byProjectLabel(projects.data ?? [])
             .filter((p) => p.status !== 'cancelled' || p.id === projectId)
             .map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name}
+                {projectLabel(p)}
               </option>
             ))}
         </Select>
@@ -275,3 +275,56 @@ export const financeKeys = [
   'purchases', 'purchase_balances', 'supplier_balances', 'supplier_payments', 'supplier', 'technician_balances', 'technician', 'technician_work', 'technician_payments',
   'expenses', 'custodies', 'transfers', 'treasuries', 'treasury_entries', 'project', 'project_financials', 'dashboard', 'client_receipts', 'client_balances', 'reports',
 ]
+
+// ───────────── اختيار العميل ثم مشروعه (لدفعات الفنيين والموردين) ─────────────
+// المشروع الفارغ = على حساب الطرف العام. العميل يُستنتج من المشروع عند الفتح.
+export function ClientProjectPicker({ projectId, onChange, disabled, generalLabel, error }: { projectId: string; onChange: (projectId: string) => void; disabled?: boolean; generalLabel: string; error?: string }) {
+  const projects = useProjectsFinancials()
+  const list = (projects.data ?? []).filter((p) => p.status !== 'cancelled' || p.id === projectId)
+  const selected = list.find((p) => p.id === projectId)
+  const [picked, setPicked] = useState('')
+  const clientId = selected?.client_id ?? picked
+  const clients = [...new Map(list.map((p) => [p.client_id, p.clients?.name ?? 'بدون اسم'])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'ar'))
+  const clientProjects = byProjectLabel(list.filter((p) => p.client_id === clientId))
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <Field label="العميل (صاحب المشروع)">
+        <Select
+          value={clientId}
+          disabled={disabled}
+          onChange={(e) => {
+            setPicked(e.target.value)
+            const own = list.filter((p) => p.client_id === e.target.value)
+            // عميل له مشروع واحد: يُختار مباشرة
+            onChange(own.length === 1 ? own[0].id : '')
+          }}
+        >
+          <option value="">— {generalLabel} —</option>
+          {clients.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </Select>
+      </Field>
+      <Field label="المشروع" required={Boolean(clientId)} error={error}>
+        <Select value={projectId} disabled={disabled || !clientId} onChange={(e) => onChange(e.target.value)}>
+          <option value="">{clientId ? '— اختر المشروع —' : '— اختر العميل أولاً —'}</option>
+          {clientProjects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </Select>
+      </Field>
+    </div>
+  )
+}
+
+// كيف تتوزع الدفعة على المشروع: سداد المستحق أولاً، والزيادة دفعة على الحساب (مقدم) لهذا المشروع
+export function ProjectPaymentSplit({ due, amount, party }: { due: number; amount: number; party: string }) {
+  const owed = Math.max(due, 0)
+  const settle = Math.min(owed, Math.max(amount, 0))
+  const onAccount = Math.round((Math.max(amount, 0) - settle) * 1000) / 1000
+  return (
+    <div className="space-y-1 rounded-lg border border-line bg-surface-2 px-4 py-3 text-sm">
+      <div className="flex justify-between gap-3"><span className="text-muted">مستحق {party} في هذا المشروع</span><Money value={owed} className="font-semibold" /></div>
+      {due < 0 && <div className="flex justify-between gap-3"><span className="text-muted">مقدم سابق عنده في المشروع</span><Money value={-due} /></div>}
+      <div className="flex justify-between gap-3"><span>سداد من المستحق</span><Money value={settle} /></div>
+      <div className="flex justify-between gap-3"><span>دفعة على الحساب لهذا المشروع (مقدم)</span><Money value={onAccount} className={onAccount > 0 ? 'font-semibold text-amber-700' : ''} /></div>
+      <p className="pt-1 text-xs leading-6 text-muted">تُسدد المستحقات أولاً، وما زاد يبقى دفعة على الحساب تُخصم من أعماله القادمة في نفس المشروع ولا تنتقل لمشروع آخر.</p>
+    </div>
+  )
+}

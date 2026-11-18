@@ -1,4 +1,5 @@
 import { useAutomaticDraft } from '@/lib/formDrafts'
+import { TakeoffEditor, blankLine, fromStored, takeoffTotal, toStored, type Dim, type TakeoffLine } from '@/components/TakeoffEditor'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -9,7 +10,6 @@ import { useEngineers, usePhases, useUnits } from '@/lib/queries'
 import { errorMessage, supabase, type Tables } from '@/lib/supabase'
 
 export type Item = Tables<'project_items'>
-const dimLabels: Record<string, string> = { length: 'الطول (م)', width: 'العرض (م)', height: 'الارتفاع (م)' }
 
 type Form = {
   catalog_item_id: string
@@ -17,7 +17,7 @@ type Form = {
   description: string
   phase_id: string
   unit_id: string
-  dims: Record<string, string>
+  takeoff: TakeoffLine[]
   cubic_factor: string
   quantity: string
   unit_price: string
@@ -66,7 +66,7 @@ export function ItemForm({ open, onClose, projectId, item, defaultPhase, nextOrd
             description: item.description ?? '',
             phase_id: item.phase_id ?? '',
             unit_id: item.unit_id ?? '',
-            dims: Object.fromEntries(Object.entries((item.dimensions ?? {}) as Record<string, number>).map(([k, v]) => [k, String(v)])),
+            takeoff: initialTakeoff(item),
             quantity: String(item.base_quantity ?? item.quantity),
             cubic_factor: String(item.cubic_factor ?? 1),
             unit_price: String(item.unit_price),
@@ -77,14 +77,15 @@ export function ItemForm({ open, onClose, projectId, item, defaultPhase, nextOrd
   }, [open, item, defaultPhase])
 
   const unit = (units.data ?? []).find((u) => u.id === form.unit_id)
-  const components = (unit?.components as string[] | undefined) ?? []
+  const components = useMemo(() => ((unit?.components as string[] | undefined) ?? []).filter((c): c is Dim => c === 'length' || c === 'width' || c === 'height'), [unit?.components])
+  const hasTakeoff = form.takeoff.length > 0
+  // الكمية من الحصر = مجموع الأسطر × معامل الوحدة (null عند وجود سطر ناقص)
   const computed = useMemo(() => {
-    if (!components.length) return null
-    const vals = components.map((c) => Number(form.dims[c]))
-    if (vals.some((v) => v <= 0 || !Number.isFinite(v))) return null
-    return Math.round(vals.reduce((a, b) => a * b, 1) * Number(unit?.factor ?? 1) * 1000) / 1000
-  }, [components, form.dims, unit?.factor])
-  const baseQuantity = computed ?? Number(form.quantity)
+    if (!hasTakeoff) return null
+    const t = takeoffTotal(form.takeoff, components)
+    return t === null ? null : Math.round(t * Number(unit?.factor ?? 1) * 1000) / 1000
+  }, [hasTakeoff, form.takeoff, components, unit?.factor])
+  const baseQuantity = hasTakeoff ? (computed ?? NaN) : Number(form.quantity)
   const quantity = Math.round(baseQuantity * Number(form.cubic_factor) * 1000) / 1000
   const total = Math.round((quantity || 0) * (Number(form.unit_price) || 0) * 1000) / 1000
 
@@ -100,14 +101,14 @@ export function ItemForm({ open, onClose, projectId, item, defaultPhase, nextOrd
 
   const save = useMutation({
     mutationFn: async () => {
-      const dims = components.length && computed !== null ? Object.fromEntries(components.map((c) => [c, Number(form.dims[c])])) : {}
       const row = {
         catalog_item_id: form.catalog_item_id || null,
         name: form.name.trim(),
         description: form.description.trim() || null,
         phase_id: form.phase_id || null,
         unit_id: form.unit_id || null,
-        dimensions: dims,
+        dimensions: {},
+        takeoff: hasTakeoff ? toStored(form.takeoff, components) : [],
         base_quantity: baseQuantity,
         cubic_factor: Number(form.cubic_factor),
         quantity,
@@ -144,13 +145,14 @@ export function ItemForm({ open, onClose, projectId, item, defaultPhase, nextOrd
     if (!(Number(form.cubic_factor) > 0) || !Number.isFinite(Number(form.cubic_factor))) e.cubic_factor = 'أدخل معاملًا موجبًا'
     if (!form.unit_id) e.unit_id = 'اختر وحدة القياس'
     if (!(quantity > 0) || !Number.isFinite(quantity)) e.quantity = 'كمية غير صحيحة'
-    if (components.length && computed === null && !form.quantity) e.quantity = 'أدخل الأبعاد أو الكمية'
+    if (hasTakeoff && computed === null) e.takeoff = 'أكمل العدد والأبعاد في كل سطر حصر'
+    else if (hasTakeoff && !(computed! > 0)) e.takeoff = 'مجموع الحصر بعد الخصومات يجب أن يكون موجباً'
     if (form.unit_price === '' || !Number.isFinite(Number(form.unit_price)) || Number(form.unit_price) < 0) e.unit_price = 'سعر غير صحيح'
     setErrors(e)
     if (!Object.keys(e).length) { saving.current = true; save.mutate() }
   }
 
-  useAutomaticDraft(`item:${projectId}:${item?.id??'new'}:${defaultPhase??''}`, open, { form }, dirty, (saved) => { setForm(saved.form); setDirty(true) })
+  useAutomaticDraft(`item:${projectId}:${item?.id??'new'}:${defaultPhase??''}`, open, { form }, dirty, (saved) => { setForm({ ...blank(), ...saved.form, takeoff: saved.form.takeoff ?? [] }); setDirty(true) })
 
   return (
     <SidePanel open={open} workspace title={item ? 'تعديل بند' : 'إضافة بنود المرحلة'}
@@ -190,19 +192,21 @@ export function ItemForm({ open, onClose, projectId, item, defaultPhase, nextOrd
             </EntryCard>
             <EntryCard title="الكمية والتسعير" description="الإجمالي يُحسب مباشرة أثناء الكتابة.">
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-                <Field className="col-span-2 sm:col-span-1" label="وحدة القياس" required error={errors.unit_id}><Select value={form.unit_id} onChange={(e) => set({ unit_id: e.target.value, dims: {} })}>
+                <Field className="col-span-2 sm:col-span-1" label="وحدة القياس" required error={errors.unit_id}><Select value={form.unit_id} onChange={(e) => set({ unit_id: e.target.value })}>
                   <option value="">اختر الوحدة</option>{(units.data ?? []).map((u) => <option key={u.id} value={u.id}>{u.name} ({u.symbol})</option>)}
                 </Select></Field>
-                <Field label="الكمية" required error={errors.quantity} hint={computed !== null ? 'محسوبة من الأبعاد' : undefined}>
-                  <Input type="number" dir="ltr" step="0.001" min={0} inputMode="decimal" value={computed !== null ? String(computed) : form.quantity} disabled={computed !== null} onChange={(e) => set({ quantity: e.target.value })} />
+                <Field label="الكمية" required error={errors.quantity} hint={hasTakeoff ? 'محسوبة من الحصر' : undefined}>
+                  <Input type="number" dir="ltr" step="0.001" min={0} inputMode="decimal" value={hasTakeoff ? (computed !== null ? String(computed) : '') : form.quantity} disabled={hasTakeoff} onChange={(e) => set({ quantity: e.target.value })} />
                 </Field>
                 <Field label="معامل التكعيب" required error={errors.cubic_factor} hint="الكمية النهائية = الكمية × المعامل"><Input type="number" dir="ltr" step="0.000001" min="0.000001" inputMode="decimal" value={form.cubic_factor} onChange={(e) => set({ cubic_factor: e.target.value })} /></Field>
                 <Field label="سعر الوحدة (د.ل)" required error={errors.unit_price}><Input type="number" dir="ltr" step="0.001" min={0} inputMode="decimal" value={form.unit_price} onChange={(e) => set({ unit_price: e.target.value })} /></Field>
               </div>
-              {components.length > 0 && <EntryDetails title="حساب الكمية من الأبعاد (اختياري)">
-                <p className="text-xs leading-6 text-muted">يمكنك إدخال الكمية مباشرة أعلاه، أو ملء جميع الأبعاد لحسابها تلقائيًا. امسح الأبعاد للعودة إلى الكمية اليدوية.</p>
-                <div className="grid gap-3 sm:grid-cols-3">{components.map((c) => <Field key={c} label={dimLabels[c] ?? c}><Input type="number" dir="ltr" step="0.001" min={0} inputMode="decimal" value={form.dims[c] ?? ''} onChange={(e) => set({ dims: { ...form.dims, [c]: e.target.value } })} /></Field>)}</div>
-              </EntryDetails>}
+            </EntryCard>
+            <EntryCard title="حصر الكمية (اختياري)" description={components.length ? `كل سطر = العدد × ${components.map((c) => ({ length: 'الطول', width: 'العرض', height: 'الارتفاع' })[c]).join(' × ')} × معامل العنصر. أضف أسطراً لكل جزء من البند (قواعد F1، F2، رقاب…) وعلّم «خصم» للفتحات.` : 'وحدة بلا أبعاد: كل سطر = العدد × معامل العنصر. اختر وحدة م.ط أو م² أو م³ لحصر الأبعاد.'}>
+              {hasTakeoff
+                ? <TakeoffEditor lines={form.takeoff} dims={components} unitSymbol={unit?.symbol} error={errors.takeoff} onChange={(takeoff) => set({ takeoff })} />
+                : <Button variant="secondary" size="sm" onClick={() => set({ takeoff: [blankLine()] })}>بدء الحصر التفصيلي بدل الكمية المباشرة</Button>}
+              {hasTakeoff && <p className="text-xs leading-6 text-muted">كمية كل عنصر = العدد × الأبعاد × معامله (المعامل رقم يختصر معادلة العنصر). الكمية الأصلية = مجموع الحصر{Number(unit?.factor ?? 1) !== 1 ? ` × معامل الوحدة ${unit?.factor}` : ''}، ثم الكمية النهائية = الكمية الأصلية × معامل التكعيب العام للبند (اتركه 1 إن وضعت المعاملات في الأسطر). احذف كل الأسطر للعودة إلى الكمية المباشرة.</p>}
             </EntryCard>
             <EntryDetails title="الوصف والمهندس المسؤول (اختياري)">
               <Field label="المهندس المسؤول"><Select value={form.engineer_id} onChange={(e) => set({ engineer_id: e.target.value })}><option value="">غير محدد</option>{(engineers.data ?? []).map((en) => <option key={en.id} value={en.id}>{en.name}</option>)}</Select></Field>
@@ -217,5 +221,14 @@ export function ItemForm({ open, onClose, projectId, item, defaultPhase, nextOrd
 }
 
 function blank(phase?: string): Form {
-  return { catalog_item_id: '', name: '', description: '', phase_id: phase ?? '', unit_id: '', dims: {}, cubic_factor: '1', quantity: '', unit_price: '', engineer_id: '' }
+  return { catalog_item_id: '', name: '', description: '', phase_id: phase ?? '', unit_id: '', takeoff: [], cubic_factor: '1', quantity: '', unit_price: '', engineer_id: '' }
+}
+
+// البنود القديمة ذات الأبعاد الواحدة تتحول إلى سطر حصر واحد عند التعديل
+function initialTakeoff(item: Item): TakeoffLine[] {
+  const saved = fromStored(item.takeoff)
+  if (saved.length) return saved
+  const d = (item.dimensions ?? {}) as Record<string, number>
+  if (!Object.keys(d).length) return []
+  return [{ ...blankLine(), label: item.name, length: d.length != null ? String(d.length) : '', width: d.width != null ? String(d.width) : '', height: d.height != null ? String(d.height) : '' }]
 }

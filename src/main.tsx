@@ -10,7 +10,7 @@ import './index.css'
 import './components/theme'
 
 // HashRouter يعمل في المتصفح وفي نسخة سطح المكتب (Electron) دون إعدادات خادم
-const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: 1, refetchOnWindowFocus: false } } })
+const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: 1, refetchOnWindowFocus: true } } })
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

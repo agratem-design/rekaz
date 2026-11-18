@@ -6,6 +6,7 @@ import { useAuth } from '@/auth/AuthProvider'
 import { navSections, type NavItem } from '@/nav'
 import { roleLabels } from '@/lib/labels'
 import { supabase } from '@/lib/supabase'
+import { useRealtimeSync } from '@/lib/realtime'
 import { Avatar, Button, Spinner, cn } from './ui'
 import { CommandPalette } from './CommandPalette'
 import { useTheme } from './theme'
@@ -38,6 +39,7 @@ export function AppLayout() {
   const location = useLocation()
   const qc = useQueryClient()
   const { data: company } = useCompany()
+  useRealtimeSync(Boolean(profile))
   useEffect(() => applyInterfaceTypography(resolveInterfaceTypography(company?.print_settings)), [company?.print_settings])
 
   useEffect(() => {
