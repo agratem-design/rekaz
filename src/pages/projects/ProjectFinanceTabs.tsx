@@ -20,7 +20,7 @@ export function OperationPicker({ onPick, onClose, finishing }: { onPick: (op: O
   const ops: { op: Op; icon: LucideIcon; title: string; desc: string; show: boolean }[] = [
     { op: 'material', icon: Package, title: 'شراء مواد ومستلزمات', desc: 'فاتورة شراء مواد بناء وأدوات من مورد (نقداً أو ذمة)', show: finance },
     { op: 'service', icon: Wrench, title: finishing ? 'خدمات مورد / تشطيب' : 'خدمات مورد', desc: 'فاتورة خدمة يقدمها مورد للمشروع', show: finance },
-    { op: 'work', icon: Hammer, title: 'عمل فني / عمالة', desc: 'عمل بالكمية والسعر؛ يصبح مستحقاً للفني وتكلفة على المشروع', show: true },
+    { op: 'work', icon: Hammer, title: 'عمل فني / عمالة', desc: 'قيمة العمل مباشرة (أو بالكمية والسعر)؛ تصبح مستحقاً للفني وتكلفة على المشروع', show: true },
     { op: 'expense', icon: Coins, title: 'مصروف مباشر للمشروع', desc: 'نثريات، وقود، ضيافة، ومصروفات موقعية من خزينة أو عهدة', show: finance },
     { op: 'return', icon: RotateCcw, title: 'مرتجع مشتريات', desc: 'إرجاع جزء من فاتورة مورد سابقة', show: finance },
   ]
@@ -60,7 +60,7 @@ function OpForms({ project, phaseId, op, close }: { project: ProjectDetail; phas
   return (
     <>
       <PurchaseForm open={op === 'material' || op === 'service' || op === 'return'} kind={op === 'service' ? 'service' : op === 'return' ? 'return' : 'material'} projectId={project.id} phaseId={phaseId} onClose={close} />
-      <WorkForm open={op === 'work'} projectId={project.id} phaseId={phaseId} onClose={close} />
+      <WorkForm open={op === 'work'} projectId={project.id} phaseId={phaseId} onClose={close} direct />
       <ExpenseForm open={op === 'expense'} projectId={project.id} phaseId={phaseId} onClose={close} />
     </>
   )

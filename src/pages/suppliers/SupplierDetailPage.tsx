@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDownToLine, Banknote, Building2, FileText, Phone, Plus, Printer, ReceiptText, ScrollText, ShoppingCart, Wallet } from 'lucide-react'
+import { ArrowDownToLine, ArrowLeftRight, Banknote, Building2, FileText, Phone, Plus, Printer, ReceiptText, ScrollText, ShoppingCart, Wallet } from 'lucide-react'
 import { useAuth } from '@/auth/AuthProvider'
+import { AdvanceTransferForm, AdvanceTransfersTable } from '@/components/AdvanceTransfer'
 import { ProjectBreakdown, type BreakdownRow } from '@/components/ProjectBreakdown'
 import { Avatar, Button, Card, EmptyState, ErrorState, Money, PageHeader, Skeleton, StatCard, Tabs } from '@/components/ui'
 import { formatDate } from '@/lib/format'
@@ -40,6 +41,7 @@ export function SupplierDetailPage() {
   const payments = useSupplierPayments(id)
   const refunds = useSupplierRefunds(id)
   const [refunding, setRefunding] = useState(false)
+  const [moving, setMoving] = useState(false)
 
   if (s.isLoading) return <Skeleton className="h-64 w-full rounded-xl" />
   if (s.error)
@@ -64,8 +66,9 @@ export function SupplierDetailPage() {
         debit: p.kind === 'return' ? 0 : Number(p.total_amount),
         credit: p.kind === 'return' ? Number(p.total_amount) : 0,
       })),
+    // الدفعة المرحّلة بين مشروعين لا تغيّر رصيد المورد الإجمالي
     ...(payments.data ?? [])
-      .filter((p) => p.status === 'posted')
+      .filter((p) => p.status === 'posted' && !p.advance_transfer_id)
       .map((p) => ({ date: p.payment_date, created: p.created_at, label: `سند صرف${p.projects?.name ? ` على مشروع ${p.projects.name}` : ''}${p.unallocated > 0 ? ' (يتضمن مقدماً)' : ''}${p.reference ? ` — ${p.reference}` : ''}`, debit: 0, credit: Number(p.amount) })),
     // المسترد من المورد يعيد ما كان لنا عنده، فيُقيد في جهة «له»
     ...(refunds.data ?? [])
@@ -113,6 +116,10 @@ export function SupplierDetailPage() {
                 <Plus className="size-4" />
                 فاتورة مشتريات
               </Button>
+              <Button variant="secondary" onClick={() => setMoving(true)} title="نقل مقدم المورد من مشروع إلى مشروع عميل آخر">
+                <ArrowLeftRight className="size-4" />
+                ترحيل مقدم
+              </Button>
               <Button variant="secondary" onClick={() => openPrint('supplier-statement', sup.id)}>
                 <Printer className="size-4" />
                 كشف الحساب
@@ -138,6 +145,7 @@ export function SupplierDetailPage() {
           { key: 'invoices', label: 'الفواتير', icon: FileText },
           { key: 'payments', label: 'سندات الصرف', icon: ReceiptText },
           ...(refunds.data?.length ? [{ key: 'refunds', label: 'المستلم من المورد', icon: ArrowDownToLine }] : []),
+          ...(finance ? [{ key: 'advances', label: 'ترحيلات المقدم', icon: ArrowLeftRight }] : []),
         ]}
       />
       <div className="mt-4">
@@ -186,9 +194,11 @@ export function SupplierDetailPage() {
         {tab === 'invoices' && <PurchasesTable supplierId={sup.id} onNew={() => setInvoice(true)} />}
         {tab === 'payments' && <SupplierPaymentsTable supplierId={sup.id} onNew={() => setPaying(true)} />}
         {tab === 'refunds' && <SupplierRefundsTable supplierId={sup.id} />}
+        {tab === 'advances' && <AdvanceTransfersTable kind="supplier" partyId={sup.id} />}
       </div>
       {finance && <PurchaseForm open={invoice} onClose={() => setInvoice(false)} supplierId={sup.id} />}
       {finance && <SupplierPaymentForm open={paying} onClose={() => setPaying(false)} supplierId={sup.id} />}
+      {finance && <AdvanceTransferForm open={moving} onClose={() => setMoving(false)} kind="supplier" partyId={sup.id} partyName={sup.name} />}
       {finance && <SupplierRefundForm open={refunding} onClose={() => setRefunding(false)} supplierId={sup.id} />}
       {finance && <SupplierPaymentForm open={payingOn !== null} onClose={() => setPayingOn(null)} supplierId={sup.id} projectId={payingOn?.projectId ?? undefined} defaultAmount={payingOn && payingOn.due > 0 ? payingOn.due : undefined} />}
     </div>

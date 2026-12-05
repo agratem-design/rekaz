@@ -59,11 +59,12 @@ export function SupplierPaymentsTable({ supplierId, onNew }: { supplierId?: stri
             render: (p) => (
               <div className="space-y-0.5 text-xs">
                 {p.projects?.name && <div className="font-medium">على مشروع {p.projects.name}</div>}
+                {p.advance_transfer_id && <Badge tone="blue">مقدم مرحّل · بلا حركة خزينة</Badge>}
                 {p.supplier_payment_allocations
                   .filter((a) => a.status === 'posted')
                   .map((a) => (
                     <div key={a.id}>
-                      {a.purchases?.invoice_no ? `فاتورة #${a.purchases.invoice_no}` : (a.purchases?.description ?? 'فاتورة')}: <Money value={a.amount} />
+                      {!a.purchase_id ? 'مُرحّل إلى مشروع آخر' : a.purchases?.invoice_no ? `فاتورة #${a.purchases.invoice_no}` : (a.purchases?.description ?? 'فاتورة')}: <Money value={a.amount} />
                     </div>
                   ))}
                 {p.unallocated > 0 && <Badge tone="sand">مقدم غير موزع {formatMoney(p.unallocated)}</Badge>}
@@ -71,15 +72,15 @@ export function SupplierPaymentsTable({ supplierId, onNew }: { supplierId?: stri
               </div>
             ),
           },
-          { key: 'treasury', label: 'الخزينة', hideBelow: 'md', render: (p) => <span className="text-muted">{p.treasuries?.name}</span> },
+          { key: 'treasury', label: 'الخزينة', hideBelow: 'md', render: (p) => <span className="text-muted">{p.advance_transfer_id ? '—' : p.treasuries?.name}</span> },
           { key: 'method', label: 'الطريقة', hideBelow: 'lg', render: (p) => paymentMethodLabels[p.method] },
           { key: 'amount', label: 'المبلغ', align: 'end', render: (p) => <Money value={p.amount} className="font-semibold" /> },
         ]}
         rowActions={(p) => (
           <>
-            <Button variant="ghost" size="icon" className="size-8" aria-label="طباعة سند الصرف" title="طباعة سند الصرف" onClick={() => openPrint('supplier-payment', p.id)}>
+            {!p.advance_transfer_id && <Button variant="ghost" size="icon" className="size-8" aria-label="طباعة سند الصرف" title="طباعة سند الصرف" onClick={() => openPrint('supplier-payment', p.id)}>
               <Printer className="size-4" />
-            </Button>
+            </Button>}
             {p.unallocated > 0 && (
               <Button variant="ghost" size="icon" className="size-8" aria-label="توزيع المقدم" title="توزيع المقدم على فاتورة" onClick={() => setAllocating(p)}>
                 <Split className="size-4" />
@@ -90,7 +91,7 @@ export function SupplierPaymentsTable({ supplierId, onNew }: { supplierId?: stri
                 <FolderInput className="size-4" />
               </Button>
             )}
-            {p.status === 'posted' && (
+            {p.status === 'posted' && !p.advance_transfer_id && (
               <ReverseButton title="إلغاء الدفعة؟" message="تُلغى الدفعة وتوزيعاتها وتعود قيمتها إلى الخزينة بقيد عكسي بتاريخ اليوم." onReverse={(reason) => reverse.mutate({ id: p.id, reason })} />
             )}
           </>

@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDownToLine, Banknote, Building2, FolderInput, Hammer, Phone, Printer, ReceiptText, ScrollText, Wallet } from 'lucide-react'
+import { ArrowDownToLine, ArrowLeftRight, Banknote, Building2, FolderInput, Hammer, Phone, Printer, ReceiptText, ScrollText, Wallet } from 'lucide-react'
 import { useAuth } from '@/auth/AuthProvider'
+import { AdvanceTransferForm, AdvanceTransfersTable } from '@/components/AdvanceTransfer'
 import { AssignProjectDialog } from '@/components/AssignProjectDialog'
 import { DataTable } from '@/components/DataTable'
 import { ProjectBreakdown, type BreakdownRow } from '@/components/ProjectBreakdown'
@@ -26,6 +27,7 @@ export function TechnicianDetailPage() {
   const [form, setForm] = useState<'work' | 'pay' | 'receive' | null>(null)
   const [payingOn, setPayingOn] = useState<BreakdownRow | null>(null)
   const [assigning, setAssigning] = useState<string | null>(null)
+  const [moving, setMoving] = useState(false)
   const byProject = useTechnicianProjects({ technicianId: id }, finance)
   const t = useQuery({
     queryKey: ['technician', id],
@@ -107,6 +109,10 @@ export function TechnicianDetailPage() {
                   <ArrowDownToLine className="size-4" />
                   استلام مبلغ من الفني
                 </Button>
+                <Button variant="secondary" onClick={() => setMoving(true)} title="نقل مقدم الفني من مشروع إلى مشروع عميل آخر">
+                  <ArrowLeftRight className="size-4" />
+                  ترحيل مقدم
+                </Button>
                 <Button variant="secondary" onClick={() => openPrint('technician-statement', tech.id)}>
                   <Printer className="size-4" />
                   كشف الحساب
@@ -134,7 +140,7 @@ export function TechnicianDetailPage() {
         items={[
           ...(finance ? [{ key: 'projects', label: 'حسب الزبون والمشروع', icon: Building2 }, { key: 'statement', label: 'كشف الحساب', icon: ScrollText }] : []),
           { key: 'work', label: 'الأعمال والمستحقات', icon: Hammer },
-          ...(finance ? [{ key: 'payments', label: 'سندات الصرف', icon: ReceiptText }, { key: 'receipts', label: 'المستلم من الفني', icon: ArrowDownToLine }] : []),
+          ...(finance ? [{ key: 'payments', label: 'سندات الصرف', icon: ReceiptText }, { key: 'receipts', label: 'المستلم من الفني', icon: ArrowDownToLine }, { key: 'advances', label: 'ترحيلات المقدم', icon: ArrowLeftRight }] : []),
         ]}
       />
       <div className="mt-4">
@@ -180,6 +186,7 @@ export function TechnicianDetailPage() {
             )}
           </Card>
         )}
+        {tab === 'advances' && <AdvanceTransfersTable kind="technician" partyId={tech.id} />}
         {tab === 'work' && <WorkTable technicianId={tech.id} onNew={() => setForm('work')} />}
         {tab === 'payments' && (
           <DataTable
@@ -235,6 +242,7 @@ export function TechnicianDetailPage() {
         )}
       </div>
       <WorkForm open={form === 'work'} onClose={() => setForm(null)} technicianId={tech.id} />
+      {finance && <AdvanceTransferForm open={moving} onClose={() => setMoving(false)} kind="technician" partyId={tech.id} partyName={tech.name} />}
       {finance && <TechCashForm open={form === 'pay' || form === 'receive'} direction={form === 'receive' ? 'receive' : 'pay'} onClose={() => setForm(null)} technicianId={tech.id} />}
       {assigning && <AssignProjectDialog kind="technician" paymentId={assigning} onClose={() => setAssigning(null)} />}
       {finance && <TechCashForm open={payingOn !== null} direction="pay" onClose={() => setPayingOn(null)} technicianId={tech.id} projectId={payingOn?.projectId ?? undefined} defaultAmount={payingOn && payingOn.due > 0 ? payingOn.due : undefined} />}

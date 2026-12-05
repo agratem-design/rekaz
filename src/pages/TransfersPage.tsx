@@ -127,6 +127,7 @@ export function TransferForm({ open, onClose, fromId, toId, defaultKind, default
   const [from, setFrom] = useState(fromId ?? '')
   const [to, setTo] = useState(toId ?? '')
   const [kind, setKind] = useState<Kind>(defaultKind ?? 'transfer')
+  const [scope, setScope] = useState<'branch' | 'any'>('branch')
   const [amount, setAmount] = useState('')
   const [date, setDate] = useState(todayISO())
   const [notes, setNotes] = useState('')
@@ -141,6 +142,7 @@ export function TransferForm({ open, onClose, fromId, toId, defaultKind, default
       setFrom(fromId ?? '')
       setTo(toId ?? '')
       setKind(defaultKind ?? 'transfer')
+      setScope(defaultKind === 'repayment' ? 'any' : 'branch')
       setAmount(defaultAmount ? String(defaultAmount) : '')
       setDate(todayISO())
       setNotes('')
@@ -149,21 +151,31 @@ export function TransferForm({ open, onClose, fromId, toId, defaultKind, default
     }
   }
   const dirty = Boolean(from || to || amount || notes)
-  const fromBal = (treasuries.data ?? []).find((t) => t.id === from)?.balance
+  const list = treasuries.data ?? []
+  const fromT = list.find((t) => t.id === from)
+  const toT = list.find((t) => t.id === to)
+  const fromBal = fromT?.balance
+  // نفس الفرع: الخزينة الرئيسية وكل فروعها (مجموعة واحدة)
+  const root = fromT ? (fromT.parent_id ?? fromT.id) : null
+  const sameBranch = root ? list.filter((t) => t.id !== from && (t.id === root || t.parent_id === root)).map((t) => t.id!) : []
+  // بين قطاعين مختلفين (مقاولات ↔ تشطيبات): سلفة دائماً، والقاعدة تفرض ذلك أيضاً
+  const crossSector = Boolean(fromT && toT && fromT.domain !== 'general' && toT.domain !== 'general' && fromT.domain !== toT.domain)
+  const effectiveKind: Kind = crossSector && kind === 'transfer' ? 'loan' : kind
 
   const submit = async () => {
     const e: Record<string, string> = {}
     if (!from) e.from = 'اختر الخزينة المحوَّل منها'
     if (!to) e.to = 'اختر الخزينة المحوَّل إليها'
     if (from && from === to) e.to = 'لا يمكن التحويل إلى نفس الخزينة'
+    if (scope === 'branch' && to && !sameBranch.includes(to)) e.to = 'الخزينة ليست من نفس الفرع'
     if (!(Number(amount) > 0)) e.amount = 'أدخل المبلغ'
     setErrors(e)
     if (Object.keys(e).length) return
     setBusy(true)
-    const { data, error } = await supabase.rpc('transfer_between_treasuries', { p_key: key, p_from: from, p_to: to, p_amount: Number(amount), p_date: date, p_notes: (notes.trim() || null) as string, p_kind: kind })
+    const { data, error } = await supabase.rpc('transfer_between_treasuries', { p_key: key, p_from: from, p_to: to, p_amount: Number(amount), p_date: date, p_notes: (notes.trim() || null) as string, p_kind: effectiveKind })
     setBusy(false)
     if (error) return toast.error(errorMessage(error))
-    toast.success('تم التحويل')
+    toast.success(effectiveKind === 'loan' ? 'تم التحويل وسُجل سلفة على الخزينة المستلمة' : 'تم التحويل')
     for (const k of financeKeys) qc.invalidateQueries({ queryKey: [k] })
     setPrintId(data as string)
     onClose()
@@ -188,13 +200,23 @@ export function TransferForm({ open, onClose, fromId, toId, defaultKind, default
         }
       >
         <Section title="نوع التحويل">
-          <FilterChips value={kind} onChange={setKind} options={Object.entries(kindLabels).map(([value, label]) => ({ value: value as Kind, label }))} />
+          <FilterChips value={effectiveKind} onChange={setKind} options={Object.entries(kindLabels).filter(([value]) => !(crossSector && value === 'transfer')).map(([value, label]) => ({ value: value as Kind, label }))} />
           <p className="text-xs leading-6 text-muted">
-            {kind === 'loan' ? 'تبقى ديناً على الخزينة المستلمة حتى تُسدَّد.' : kind === 'repayment' ? 'من الخزينة المدينة إلى الخزينة الدائنة، ولا يتجاوز الدين القائم.' : 'نقل نهائي بلا دين بين الخزينتين.'}
+            {effectiveKind === 'loan' ? 'تبقى ديناً على الخزينة المستلمة حتى تُسدَّد.' : effectiveKind === 'repayment' ? 'من الخزينة المدينة إلى الخزينة الدائنة، ولا يتجاوز الدين القائم.' : 'نقل نهائي بلا دين بين الخزينتين.'}
           </p>
+          {crossSector && (
+            <p role="status" className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs leading-6 text-amber-800 dark:text-amber-300">
+              التحويل بين خزينة {fromT?.domain === 'contracting' ? 'مقاولات' : 'تشطيبات'} وخزينة {toT?.domain === 'contracting' ? 'مقاولات' : 'تشطيبات'} يُعتبر سلفة، ويبقى ديناً على الخزينة المستلمة حتى يُسدَّد.
+            </p>
+          )}
         </Section>
+        {effectiveKind !== 'repayment' && (
+          <Section title="نطاق التحويل">
+            <FilterChips value={scope} onChange={(v) => { setScope(v); setTo('') }} options={[{ value: 'branch', label: 'داخل نفس الفرع' }, { value: 'any', label: 'إلى خزينة أخرى' }]} />
+          </Section>
+        )}
         <Section title="من">
-          <TreasuryPicker label="الخزينة المحوَّل منها" value={from} onChange={setFrom} required error={errors.from} need={Number(amount) || undefined} />
+          <TreasuryPicker label="الخزينة المحوَّل منها" value={from} onChange={(id) => { setFrom(id); if (scope === 'branch') setTo('') }} required error={errors.from} need={Number(amount) || undefined} />
           {fromBal !== undefined && fromBal !== null && (
             <p className="text-xs text-muted">
               الرصيد الحالي <Money value={fromBal} />
@@ -202,7 +224,7 @@ export function TransferForm({ open, onClose, fromId, toId, defaultKind, default
           )}
         </Section>
         <Section title="إلى">
-          <TreasuryPicker label="الخزينة المحوَّل إليها" value={to} onChange={setTo} required error={errors.to} />
+          <TreasuryPicker label="الخزينة المحوَّل إليها" value={to} onChange={setTo} required error={errors.to} only={scope === 'branch' && effectiveKind !== 'repayment' ? sameBranch : undefined} hint={scope === 'branch' && effectiveKind !== 'repayment' ? (from ? (sameBranch.length ? 'الخزينة الرئيسية وفروعها فقط' : 'لا توجد خزائن أخرى في هذا الفرع؛ اختر «إلى خزينة أخرى»') : 'اختر الخزينة المحوَّل منها أولاً') : undefined} />
         </Section>
         <Section title="المبلغ">
           <div className="grid gap-4 sm:grid-cols-2">

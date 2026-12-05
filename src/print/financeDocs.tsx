@@ -358,7 +358,7 @@ export const financeLoaders: Record<string, Loader> = {
       one(supabase.from('suppliers').select('*').eq('id', id).single()),
       one(supabase.from('supplier_balances').select('*').eq('supplier_id', id).maybeSingle()),
       one(supabase.from('purchases').select('*, projects(name)').eq('supplier_id', id).eq('status', 'posted').order('invoice_date')),
-      one(supabase.from('supplier_payments').select('*, projects(name)').eq('supplier_id', id).eq('status', 'posted').order('payment_date')),
+      one(supabase.from('supplier_payments').select('*, projects(name)').eq('supplier_id', id).eq('status', 'posted').is('advance_transfer_id', null).order('payment_date')),
       one(supabase.from('supplier_refunds').select('*, projects(name)').eq('supplier_id', id).eq('status', 'posted').order('refund_date')),
     ])
     type L = { date: string; label: string; debit: number; credit: number }
@@ -474,7 +474,36 @@ export const financeLoaders: Record<string, Loader> = {
                   totals={[{ label: `مجموع ${g.title}`, value: formatMoney(sub) }]}
                 />
                 {g.rows.filter((x) => Array.isArray(x.takeoff) && x.takeoff.length > 0).map((x) => {
-                  const lines = (x.takeoff as StoredLine[]).map(describeStored)
+                  const raw = x.takeoff as (StoredLine & { trade?: string; diameter?: number; worker_factor?: number })[]
+                  if (raw[0]?.trade === 'rebar' || raw[0]?.trade === 'formwork') {
+                    // حصر الحداد/النجار بنفس حسبة الزبون، بمعامل هذا العامل
+                    const rebar = raw[0].trade === 'rebar'
+                    const rows = raw.map((l) => ({ ...l, q: rebar ? Math.round(l.count * (l.length ?? 0) * (l.diameter ?? 0) ** 2 / 162 * (l.worker_factor ?? 1) * 1000) / 1000 : describeStored(l).quantity }))
+                    const kg = rows.reduce((a, r) => a + r.q, 0)
+                    const n = g.rows.indexOf(x) + 1
+                    return (
+                      <div key={x.id} style={{ marginTop: '4mm' }}>
+                        <p className="text-[10pt] font-semibold">
+                          {rebar ? 'حصر الحداد' : 'حصر النجار'} للعمل رقم {n}{(x.project_items?.name ?? workText(x.description)) ? `: ${x.project_items?.name ?? workText(x.description)}` : ''} — {rebar ? 'الوزن = العدد × الطول × القطر² ÷ 162 × المعامل (كجم)' : 'المسطح = العدد × الطول × العرض × المعامل (م²)'}
+                        </p>
+                        <PrintTable
+                          columns={[
+                            { label: 'م', width: '9mm', align: 'center', render: (_l, i) => <span className="num">{i + 1}</span> },
+                            { label: 'العنصر', render: (l) => <span>{rebar ? (l.label ?? '').replace(/\s*Ø\d+$/, '') || '—' : l.label || '—'}</span> },
+                            ...(rebar ? [{ label: 'القطر', width: '16mm', align: 'center' as const, render: (l: (typeof rows)[number]) => <span className="num">Ø{l.diameter}</span> }] : []),
+                            { label: 'العدد', width: '16mm', align: 'center', render: (l) => <span className="num">{l.count}</span> },
+                            { label: 'الطول (م)', width: '18mm', align: 'center', render: (l) => <span className="num">{l.length}</span> },
+                            ...(rebar ? [] : [{ label: 'العرض (م)', width: '18mm', align: 'center' as const, render: (l: (typeof rows)[number]) => <span className="num">{l.width}</span> }]),
+                            { label: 'المعامل', width: '16mm', align: 'center', render: (l) => <span className="num">{l.worker_factor ?? 1}</span> },
+                            { label: rebar ? 'الوزن (كجم)' : 'المسطح (م²)', width: '24mm', align: 'end', render: (l) => <span className="num" dir="ltr">{formatMoney(l.q)}</span> },
+                          ]}
+                          rows={rows}
+                          totals={[{ label: rebar ? `الإجمالي ${formatMoney(kg)} كجم = الكمية المنجزة (طن)` : 'الإجمالي = الكمية المنجزة (م²)', value: <span className="num" dir="ltr">{formatMoney(x.quantity)}</span> }]}
+                        />
+                      </div>
+                    )
+                  }
+                  const lines = raw.map(describeStored)
                   const dims = (['length', 'width', 'height'] as const).filter((d) => lines.some((l) => l[d] != null))
                   const dimLabel = { length: 'الطول', width: 'العرض', height: 'الارتفاع' }
                   const n = g.rows.indexOf(x) + 1

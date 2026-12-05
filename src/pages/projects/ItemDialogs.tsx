@@ -17,6 +17,7 @@ import { options, rateUnitLabels } from '@/lib/labels'
 import { usePhases, useUnits } from '@/lib/queries'
 import { errorMessage, supabase, type Enums } from '@/lib/supabase'
 import { useCatalog, type Item } from './ItemForm'
+import { itemTradeForWorker, tradeLabels, tradeOfSpecialty, tradeToWorkTakeoff, tradeUnits, workTakeoffTotal, type StoredTrade, type TradeKind } from '@/pages/billing/TradeTakeoff'
 
 const refreshItems = (qc: ReturnType<typeof useQueryClient>) => {
   for (const k of ['project_items', 'project', 'project_financials', 'project_item_staffing', 'item_staff', 'assignment', ...financeKeys]) qc.invalidateQueries({ queryKey: [k] })
@@ -218,7 +219,7 @@ export function StaffingPanel({ item, siblings, onClose }: { item: Item | null; 
     },
   })
   const [newReq, setNewReq] = useState({ type: '', count: '1' })
-  const [newAsg, setNewAsg] = useState<{ tech: string; unit: Enums<'rate_unit'> | ''; rate: string; qty: string }>({ tech: '', unit: '', rate: '', qty: '' })
+  const [newAsg, setNewAsg] = useState<{ tech: string; unit: Enums<'rate_unit'> | ''; rate: string; qty: string; factor: string }>({ tech: '', unit: '', rate: '', qty: '', factor: '1' })
   const [copyFrom, setCopyFrom] = useState('')
 
   const run = useMutation({
@@ -233,6 +234,15 @@ export function StaffingPanel({ item, siblings, onClose }: { item: Item | null; 
   const typeName = new Map((data.data?.types ?? []).map((t) => [t.id, t.name]))
   const assignedIds = new Set((data.data?.asg ?? []).map((a) => a.technician_id))
   const missing = (data.data?.req ?? []).reduce((a, r) => a + Number(r.missing_count), 0)
+  // حصر مراحل البند (حداد/نجار): كمية العامل = حصر مرحلته في البند × معامله
+  const itemTrades = (item?.trade_takeoffs ?? {}) as Partial<Record<TradeKind, StoredTrade>>
+  const techTradeOf = (techId: string) => tradeOfSpecialty(typeName.get(data.data?.techs.find((t) => t.id === techId)?.technician_type_id ?? '') ?? '')
+  const newTrade = newAsg.tech ? techTradeOf(newAsg.tech) : ''
+  const newItemTrade = newTrade ? itemTrades[newTrade] : undefined
+  const newFactor = Number(newAsg.factor) > 0 ? Number(newAsg.factor) : 1
+  const newTradeLines = newTrade && newItemTrade?.rows.length ? tradeToWorkTakeoff(newTrade, itemTradeForWorker(newItemTrade, newFactor)) : null
+  const newTradeQty = newTradeLines ? workTakeoffTotal(newTradeLines) : null
+  const newQty = newTradeLines ? String(newTradeQty ?? '') : newAsg.qty
 
   return (
     <><SidePanel open={item !== null && !workTech} size="lg" title="عمال البند ومستحقاتهم" description={item?.name} dirty={Boolean(newAsg.tech)} onClose={() => { if (!run.isPending) onClose() }}>
@@ -316,6 +326,7 @@ export function StaffingPanel({ item, siblings, onClose }: { item: Item | null; 
                           {a.planned_quantity ? <span className="num text-muted"> × {a.planned_quantity}</span> : null}
                         </span>
                       )}
+                      {techTradeOf(a.technician_id) && <span className="text-xs text-muted">{tradeLabels[techTradeOf(a.technician_id) as TradeKind]} · معامل <bdi dir="ltr" className="num">{a.worker_factor ?? 1}</bdi></span>}
                       {canWrite && <Button size="sm" variant="soft" onClick={() => setWorkTech(a.technician_id)}>تسجيل مستحق</Button>}
                       {canWrite && (
                         <Button variant="ghost" size="icon" className="size-7 hover:text-red-600" aria-label="إزالة الفني" onClick={() => run.mutate(() => supabase.from('project_item_assignments').delete().eq('id', a.id))}>
@@ -334,7 +345,7 @@ export function StaffingPanel({ item, siblings, onClose }: { item: Item | null; 
                         value={newAsg.tech}
                         onChange={(e) => {
                           const t = data.data!.techs.find((x) => x.id === e.target.value)
-                          setNewAsg({ ...newAsg, tech: e.target.value, unit: t?.default_rate_unit ?? '', rate: t?.default_rate?.toString() ?? '' })
+                          setNewAsg({ ...newAsg, tech: e.target.value, unit: t?.default_rate_unit ?? '', rate: t?.default_rate?.toString() ?? '', factor: '1' })
                         }}
                       >
                         <option value="">— اختر الفني —</option>
@@ -361,16 +372,21 @@ export function StaffingPanel({ item, siblings, onClose }: { item: Item | null; 
                     <Field label="السعر المتفق (د.ل)">
                       <Input type="number" dir="ltr" step="0.001" min={0} value={newAsg.rate} onChange={(e) => setNewAsg({ ...newAsg, rate: e.target.value })} />
                     </Field>
-                    <Field label={postDue ? "الكمية المستحقة" : "الكمية المخططة"}>
-                      <Input type="number" dir="ltr" step="0.001" min={0} value={newAsg.qty} onChange={(e) => setNewAsg({ ...newAsg, qty: e.target.value })} />
+                    {newTrade && (
+                      <Field label="معامل العامل" hint={`كمية العامل = ${tradeLabels[newTrade]} في البند × معامله`}>
+                        <Input type="number" dir="ltr" step="any" min={0} value={newAsg.factor} onChange={(e) => setNewAsg({ ...newAsg, factor: e.target.value })} />
+                      </Field>
+                    )}
+                    <Field label={postDue ? "الكمية المستحقة" : "الكمية المخططة"} hint={newTradeLines ? `من ${tradeLabels[newTrade as TradeKind]} في البند (${tradeUnits[newTrade as TradeKind]})` : newTrade ? `لا يوجد ${tradeLabels[newTrade]} في البند؛ أضفه من تعديل البند أو اكتب الكمية` : undefined}>
+                      <Input type="number" dir="ltr" step="0.001" min={0} value={newQty} disabled={Boolean(newTradeLines)} onChange={(e) => setNewAsg({ ...newAsg, qty: e.target.value })} />
                     </Field>
                   </fieldset>
                   <Checkbox disabled={run.isPending || retryDue} checked={postDue} onChange={setPostDue} label="تسجيل المبلغ مستحقاً في حساب العامل الآن" />
-                  {postDue && <div className="flex justify-between rounded-lg bg-accent-soft p-3 text-sm"><span>المبلغ الذي سيضاف لحساب العامل</span><Money value={Number(newAsg.rate || 0) * Number(newAsg.qty || 0)} className="font-semibold" /></div>}
+                  {postDue && <div className="flex justify-between rounded-lg bg-accent-soft p-3 text-sm"><span>المبلغ الذي سيضاف لحساب العامل</span><Money value={Math.round(Number(newAsg.rate || 0) * Number(newQty || 0) * 1000) / 1000} className="font-semibold" /></div>}
                   <Button
                     variant="soft"
                     loading={run.isPending}
-                    disabled={!newAsg.tech || (postDue && (!newAsg.unit || newAsg.rate === '' || !Number.isFinite(Number(newAsg.rate)) || Number(newAsg.rate) < 0 || !Number.isFinite(Number(newAsg.qty)) || Number(newAsg.qty) <= 0))}
+                    disabled={!newAsg.tech || (postDue && (!newAsg.unit || newAsg.rate === '' || !Number.isFinite(Number(newAsg.rate)) || Number(newAsg.rate) < 0 || !Number.isFinite(Number(newQty)) || Number(newQty) <= 0))}
                     onClick={() =>
                       run.mutate(async () => {
                         const r = await supabase.from('project_item_assignments').upsert({
@@ -378,17 +394,18 @@ export function StaffingPanel({ item, siblings, onClose }: { item: Item | null; 
                           technician_id: newAsg.tech,
                           rate_unit: newAsg.unit || null,
                           agreed_rate: newAsg.rate === '' ? null : Number(newAsg.rate),
-                          planned_quantity: newAsg.qty === '' ? null : Number(newAsg.qty),
+                          planned_quantity: newQty === '' ? null : Number(newQty),
+                          worker_factor: newTrade && Number(newAsg.factor) > 0 && Number(newAsg.factor) !== 1 ? Number(newAsg.factor) : null,
                         }, { onConflict: 'project_item_id,technician_id' })
                         if (r.error) return r
                         if (postDue) {
-                          const posted = await supabase.rpc('record_technician_work', { p_key: workKey, p_technician_id: newAsg.tech, p_project_id: item!.project_id, p_item_id: id!, p_phase_id: item!.phase_id as string, p_date: todayISO(), p_rate_unit: newAsg.unit as Enums<'rate_unit'>, p_quantity: Number(newAsg.qty), p_rate: Number(newAsg.rate), p_description: `مستحق البند: ${item!.name}` })
+                          const posted = await supabase.rpc('record_technician_work', { p_key: workKey, p_technician_id: newAsg.tech, p_project_id: item!.project_id, p_item_id: id!, p_phase_id: item!.phase_id as string, p_date: todayISO(), p_rate_unit: newAsg.unit as Enums<'rate_unit'>, p_quantity: Number(newQty), p_rate: Number(newAsg.rate), p_description: `مستحق البند: ${item!.name}`, ...(newTradeLines ? { p_takeoff: newTradeLines } : {}) })
                           if (posted.error) { setRetryDue(true); toast.info('تم تعيين العامل، لكن لم يُسجل المستحق. أعد المحاولة بنفس البيانات.'); return posted }
                         }
                         toast.success(postDue ? 'تم ربط العامل بالبند وتسجيل مستحقه في حسابه' : 'تم تعيين العامل')
                         setRetryDue(false)
                         setWorkKey(newKey())
-                        setNewAsg({ tech: '', unit: '', rate: '', qty: '' })
+                        setNewAsg({ tech: '', unit: '', rate: '', qty: '', factor: '1' })
                         return r
                       })
                     }
@@ -417,7 +434,7 @@ export function StaffingPanel({ item, siblings, onClose }: { item: Item | null; 
                     disabled={!copyFrom}
                     onClick={() =>
                       run.mutate(async () => {
-                        const src = await supabase.from('project_item_assignments').select('technician_id, rate_unit, agreed_rate, planned_quantity').eq('project_item_id', copyFrom)
+                        const src = await supabase.from('project_item_assignments').select('technician_id, rate_unit, agreed_rate, planned_quantity, worker_factor').eq('project_item_id', copyFrom)
                         if (src.error) return src
                         const rows = src.data.filter((s) => !assignedIds.has(s.technician_id)).map((s) => ({ ...s, project_item_id: id! }))
                         if (!rows.length) {

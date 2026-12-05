@@ -4,9 +4,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { SidePanel, confirmDiscard } from '@/components/SidePanel'
 import { TreasuryPicker } from '@/components/TreasuryPicker'
+import { TradeTakeoffEditor, blankTradeRow, itemTradeForWorker, tradeOfSpecialty, tradeLabels, tradeToWorkTakeoff, tradeUnits, workTakeoffTotal, type StoredTrade, type TradeKind, type TradeRow } from '@/pages/billing/TradeTakeoff'
 import { TakeoffEditor, blankLine, fromStored, storedDims, takeoffModes, takeoffTotal, toStored, type TakeoffLine } from '@/components/TakeoffEditor'
 import { ClientProjectPicker, PartyPicker, ProjectPaymentSplit, ProjectRefPicker, financeKeys, useTechnicians } from '@/components/pickers'
-import { Button, Checkbox, Field, Input, KeyValue, Money, Select, Textarea } from '@/components/ui'
+import { Button, Checkbox, Field, FilterChips, Input, KeyValue, Money, Select, Textarea } from '@/components/ui'
 import { formatMoney, todayISO } from '@/lib/format'
 import { options, paymentMethodLabels, rateUnitLabels } from '@/lib/labels'
 import { newKey, projectLabel, useProjectsFinancials } from '@/lib/queries'
@@ -20,7 +21,8 @@ const refresh = (qc: ReturnType<typeof useQueryClient>) => {
 }
 
 // ───────────── تسجيل عمل ومستحق (مستحق، بلا حركة خزينة) ─────────────
-export function WorkForm({ phaseId, open, onClose, technicianId, projectId, itemId }: { phaseId?: string; open: boolean; onClose: () => void; technicianId?: string; projectId?: string; itemId?: string }) {
+// direct: قيمة العمل تُكتب مباشرة (مقطوعية) كما في فاتورة المشتريات، ويمكن التبديل إلى كمية × سعر
+export function WorkForm({ phaseId, open, onClose, technicianId, projectId, itemId, direct }: { phaseId?: string; open: boolean; onClose: () => void; technicianId?: string; projectId?: string; itemId?: string; direct?: boolean }) {
   const qc = useQueryClient()
   const techs = useTechnicians()
   const blank = () => ({
@@ -35,7 +37,11 @@ export function WorkForm({ phaseId, open, onClose, technicianId, projectId, item
     description: '',
     takeoff: [] as TakeoffLine[],
     takeoff_mode: 'area',
+    trade: '' as TradeKind | '',
+    trade_rows: [] as TradeRow[],
     follow_item: false,
+    pricing: (direct ? 'direct' : 'rate') as 'direct' | 'rate',
+    value: '',
   })
   const [f, setF] = useState(blank)
   const [key, setKey] = useState(newKey)
@@ -86,12 +92,35 @@ export function WorkForm({ phaseId, open, onClose, technicianId, projectId, item
     queryKey: ['project_items', 'takeoff', f.item_id],
     enabled: Boolean(open && f.item_id),
     queryFn: async () => {
-      const { data, error } = await supabase.from('project_items').select('takeoff, cubic_factor, name, quantity').eq('id', f.item_id).single()
+      const { data, error } = await supabase.from('project_items').select('takeoff, trade_takeoffs, cubic_factor, name, quantity').eq('id', f.item_id).single()
       if (error) throw error
       return data
     },
   })
   const itemLines = Array.isArray(itemTakeoff.data?.takeoff) ? itemTakeoff.data.takeoff : []
+  // نوع الحصر يحدده تخصص الفني: الحداد ← حصر الحداد، النجار ← حصر النجار، وغيرهما ← الحصر العام
+  const techTypes = useQuery({
+    queryKey: ['technician_types'],
+    enabled: open,
+    queryFn: async () => {
+      const { data, error } = await supabase.from('technician_types').select('id, name')
+      if (error) throw error
+      return data
+    },
+  })
+  const techTypeId = (techs.data ?? []).find((t) => t.id === f.technician_id)?.technician_type_id
+  const techTypeName = (techTypes.data ?? []).find((t) => t.id === techTypeId)?.name ?? ''
+  const techTrade = tradeOfSpecialty(techTypeName)
+  // حصر الفني جزء من البند: حصر مرحلته في البند × معامل هذا العامل على البند (من تعيينه)
+  const itemTrade = techTrade ? ((itemTakeoff.data?.trade_takeoffs ?? {}) as Partial<Record<TradeKind, StoredTrade>>)[techTrade] : undefined
+  const workerFactor = assignment.data?.worker_factor ?? null
+  const loadItemTrade = () => itemTradeForWorker(itemTrade, workerFactor)
+  const tradeSourceKey = `${techTrade}:${f.item_id}:${itemTrade ? itemTrade.rows.length : 0}:${workerFactor ?? 1}`
+  useEffect(() => {
+    if (!open) return
+    const fromItem = itemTradeForWorker(itemTrade, workerFactor)
+    setF((p) => ({ ...p, trade: techTrade, trade_rows: techTrade ? (fromItem.length ? fromItem : [blankTradeRow()]) : [], takeoff: techTrade ? [] : p.takeoff }))
+  }, [tradeSourceKey, open]) // eslint-disable-line react-hooks/exhaustive-deps
   const copyItemTakeoff = () => {
     const dims = storedDims(itemTakeoff.data?.takeoff)
     const cubic = Number(itemTakeoff.data?.cubic_factor ?? 1)
@@ -105,19 +134,26 @@ export function WorkForm({ phaseId, open, onClose, technicianId, projectId, item
   // مرتبط بكمية البند: كمية الفني = كمية البند النهائية، وتتحدث تلقائياً عند تغيّر البند
   const follow = f.follow_item && Boolean(f.item_id)
   const itemQty = Number(itemTakeoff.data?.quantity ?? 0)
-  const hasTakeoff = !follow && f.takeoff.length > 0
-  const takeoffQty = hasTakeoff ? takeoffTotal(f.takeoff, takeoffDims) : null
-  const quantity = follow ? itemQty : hasTakeoff ? (takeoffQty ?? 0) : Number(f.quantity) || 0
-  const amount = Math.round(quantity * (Number(f.rate) || 0) * 1000) / 1000
+  // حصر الحداد/النجار: نفس حسبة الزبون، ومعامل كل سطر يخص هذا العامل
+  const tradeLines = !follow && f.trade ? tradeToWorkTakeoff(f.trade, f.trade_rows) : null
+  const hasTakeoff = !follow && (f.trade ? f.trade_rows.length > 0 : f.takeoff.length > 0)
+  const takeoffQty = !hasTakeoff ? null : tradeLines ? workTakeoffTotal(tradeLines) : takeoffTotal(f.takeoff, takeoffDims)
+  const isDirect = f.pricing === 'direct'
+  const quantity = isDirect ? 1 : follow ? itemQty : hasTakeoff ? (takeoffQty ?? 0) : Number(f.quantity) || 0
+  const amount = isDirect ? Math.round((Number(f.value) || 0) * 1000) / 1000 : Math.round(quantity * (Number(f.rate) || 0) * 1000) / 1000
 
   const submit = async () => {
     const e: Record<string, string> = {}
     if (!f.technician_id) e.technician = 'اختر الفني'
     if (!f.project_id) e.project = 'المشروع مطلوب'
+    if (isDirect) {
+      if (!(Number(f.value) > 0)) e.value = 'أدخل قيمة العمل'
+    } else {
     if (!f.rate_unit) e.rate_unit = 'اختر طريقة الحساب'
     if (hasTakeoff && takeoffQty === null) e.takeoff = 'أكمل العدد والأبعاد في كل سطر حصر'
     else if (!(quantity > 0)) e[hasTakeoff ? 'takeoff' : 'quantity'] = hasTakeoff ? 'مجموع الحصر بعد الخصومات يجب أن يكون موجباً' : 'أدخل الكمية المنجزة'
     if (f.rate === '' || Number(f.rate) < 0) e.rate = 'أدخل السعر'
+    }
     setErrors(e)
     if (Object.keys(e).length) return
     setBusy(true)
@@ -126,15 +162,15 @@ export function WorkForm({ phaseId, open, onClose, technicianId, projectId, item
       p_technician_id: f.technician_id,
       p_project_id: f.project_id,
       p_date: f.date,
-      p_rate_unit: f.rate_unit as Enums<'rate_unit'>,
+      p_rate_unit: isDirect ? 'lump_sum' : (f.rate_unit as Enums<'rate_unit'>),
       p_quantity: quantity,
-      p_takeoff: hasTakeoff ? toStored(f.takeoff, takeoffDims) : [],
-      p_rate: Number(f.rate),
+      p_takeoff: hasTakeoff && !isDirect ? (tradeLines ?? toStored(f.takeoff, takeoffDims)) : [],
+      p_rate: isDirect ? amount : Number(f.rate),
       p_phase_id: (f.phase_id || null) as string,
       p_item_id: (f.item_id || null) as string,
       p_description: (f.description.trim() || null) as string,
       // يُرسل فقط عند الربط، فيبقى التسجيل العادي متوافقاً
-      ...(follow ? { p_follow_item: true } : {}),
+      ...(follow && !isDirect ? { p_follow_item: true } : {}),
     })
     setBusy(false)
     if (error) return toast.error(errorMessage(error))
@@ -165,8 +201,9 @@ export function WorkForm({ phaseId, open, onClose, technicianId, projectId, item
     >
       <EntryLayout summary={<div className="space-y-3">
         <p className="font-semibold">{(techs.data ?? []).find((t) => t.id === f.technician_id)?.name ?? 'اختر الفني'}</p>
+        {isDirect ? <KeyValue label="طريقة الحساب">قيمة مباشرة (مقطوعية)</KeyValue> : <>
         <KeyValue label="الكمية المنجزة">{quantity}</KeyValue>
-        <KeyValue label="السعر"><Money value={Number(f.rate) || 0} /></KeyValue>
+        <KeyValue label="السعر"><Money value={Number(f.rate) || 0} /></KeyValue></>}
         <div className="border-t border-line pt-4"><span className="text-sm text-muted">المستحق للفني</span><Money value={amount} className="mt-2 block text-2xl font-semibold" /></div>
         <p className="text-xs leading-6 text-muted">تسجيل المستحق لا يصرف مبلغًا من الخزينة. السداد له عملية مستقلة.</p>
       </div>}>
@@ -177,7 +214,18 @@ export function WorkForm({ phaseId, open, onClose, technicianId, projectId, item
           <Textarea value={f.description} onChange={(e) => set({ description: e.target.value })} placeholder="مثال: تركيب بلاط الدور الأول" />
         </Field>
       </Section>
-      <Section title="الكمية والسعر">
+      <Section title="قيمة العمل">
+        <FilterChips value={f.pricing} onChange={(v) => set({ pricing: v })} options={[{ value: 'direct', label: 'قيمة مباشرة' }, { value: 'rate', label: 'كمية × سعر' }]} />
+        {isDirect ? (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="تاريخ العمل" required>
+              <Input type="date" value={f.date} onChange={(e) => set({ date: e.target.value })} />
+            </Field>
+            <Field label="قيمة العمل (د.ل)" required error={errors.value} hint="تُسجل مقطوعية: المبلغ كما اتُّفق عليه مع الفني">
+              <Input type="number" dir="ltr" step="0.001" min={0} inputMode="decimal" className="h-11 text-lg font-semibold" value={f.value} onChange={(e) => set({ value: e.target.value })} />
+            </Field>
+          </div>
+        ) : <>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="تاريخ العمل" required>
             <Input type="date" value={f.date} onChange={(e) => set({ date: e.target.value })} />
@@ -210,8 +258,9 @@ export function WorkForm({ phaseId, open, onClose, technicianId, projectId, item
             <Money value={amount} className="text-base font-semibold" />
           </KeyValue>
         </div>
+        </>}
       </Section>
-      <Section title="حصر الفني (اختياري)" description="قِس ما أنجزه الفني فعلاً سطراً سطراً (غرفة، حائط، سقف…). كل سطر = العدد × الأبعاد × معامل الفني لهذا العنصر، وعلّم «خصم» للفتحات. المجموع يصبح الكمية المنجزة ويُطبع في فاتورة الفني.">
+      {!isDirect && <Section title="حصر الفني (اختياري)" description="قِس ما أنجزه الفني فعلاً سطراً سطراً (غرفة، حائط، سقف…). كل سطر = العدد × الأبعاد × معامل الفني لهذا العنصر، وعلّم «خصم» للفتحات. المجموع يصبح الكمية المنجزة ويُطبع في فاتورة الفني.">
         {follow ? <p className="text-sm text-muted">مرتبط بكمية البند: يُطبع حصر البند نفسه في فاتورة الفني.</p> : <>
         {itemLines.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-2 px-3 py-2 text-sm">
@@ -219,7 +268,24 @@ export function WorkForm({ phaseId, open, onClose, technicianId, projectId, item
             <Button variant="secondary" size="sm" onClick={copyItemTakeoff}>{hasTakeoff ? 'استبدال بحصر البند' : 'نسخ حصر البند'}</Button>
           </div>
         )}
-        {hasTakeoff ? (
+        {f.trade ? (
+          <>
+            <p className="text-sm font-medium">{tradeLabels[f.trade]} <span className="font-normal text-muted">· حسب تخصص الفني ({techTypeName})</span></p>
+            {!f.item_id ? (
+              <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">حصر الفني جزء من البند: اختر البند أعلاه ليُحمَّل {tradeLabels[f.trade]} الخاص به.</p>
+            ) : itemTrade?.rows.length ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-2 px-3 py-2 text-sm">
+                <span>من {tradeLabels[f.trade]} في البند «{itemTakeoff.data?.name}»{workerFactor != null && Number(workerFactor) !== 1 ? ` × معامل العامل ${workerFactor}` : ''}. عدّل العدد إن أنجز جزءاً فقط.</span>
+                <Button variant="secondary" size="sm" onClick={() => set({ trade_rows: loadItemTrade() })}>إعادة تحميل حصر البند</Button>
+              </div>
+            ) : (
+              <p className="text-sm text-muted">لا يوجد {tradeLabels[f.trade]} في البند «{itemTakeoff.data?.name ?? ''}». أضفه من تعديل البند، أو اكتبه هنا لهذا العامل.</p>
+            )}
+            <TradeTakeoffEditor kind={f.trade} rows={f.trade_rows} onChange={(trade_rows) => set({ trade_rows })} />
+            <p className="text-xs leading-6 text-muted">الكمية المنجزة = {f.trade === 'rebar' ? 'الوزن بالطن' : 'المسطح بالمتر المربع'} ({tradeUnits[f.trade]})، والسعر لكل {tradeUnits[f.trade]}. المعامل يخص هذا العامل وقد يختلف عن معامل الزبون.</p>
+            {errors.takeoff && <p role="alert" className="text-xs text-red-600">{errors.takeoff}</p>}
+          </>
+        ) : hasTakeoff ? (
           <>
             <Field label="نوع الحصر">
               <Select value={f.takeoff_mode} onChange={(e) => set({ takeoff_mode: e.target.value })}>
@@ -232,7 +298,7 @@ export function WorkForm({ phaseId, open, onClose, technicianId, projectId, item
           <Button variant="secondary" size="sm" onClick={() => set({ takeoff: [blankLine()], takeoff_mode: f.rate_unit === 'piece' || f.rate_unit === 'day' || f.rate_unit === 'hour' ? 'count' : 'area' })}>بدء حصر الفني بدل الكمية المباشرة</Button>
         )}
         </>}
-      </Section>
+      </Section>}
       </EntryLayout>
     </SidePanel>
   )

@@ -37,6 +37,63 @@ export type Database = {
           },
         ]
       }
+      advance_transfers: {
+        Row: {
+          amount: number
+          created_at: string
+          created_by: string | null
+          from_project_id: string
+          id: string
+          idempotency_key: string
+          notes: string | null
+          party_kind: string
+          reversal_reason: string | null
+          reversed_at: string | null
+          reversed_by: string | null
+          status: Database["public"]["Enums"]["record_status"]
+          supplier_id: string | null
+          technician_id: string | null
+          to_project_id: string
+          transfer_date: string
+        }
+        Insert: {
+          amount: number
+          created_at?: string
+          created_by?: string | null
+          from_project_id: string
+          id?: string
+          idempotency_key: string
+          notes?: string | null
+          party_kind: string
+          reversal_reason?: string | null
+          reversed_at?: string | null
+          reversed_by?: string | null
+          status?: Database["public"]["Enums"]["record_status"]
+          supplier_id?: string | null
+          technician_id?: string | null
+          to_project_id: string
+          transfer_date: string
+        }
+        Update: {
+          amount?: number
+          created_at?: string
+          created_by?: string | null
+          from_project_id?: string
+          id?: string
+          idempotency_key?: string
+          notes?: string | null
+          party_kind?: string
+          reversal_reason?: string | null
+          reversed_at?: string | null
+          reversed_by?: string | null
+          status?: Database["public"]["Enums"]["record_status"]
+          supplier_id?: string | null
+          technician_id?: string | null
+          to_project_id?: string
+          transfer_date?: string
+        }
+        Relationships: []
+      }
       audit_log: {
         Row: {
           action: string
@@ -1229,6 +1286,7 @@ export type Database = {
           project_item_id: string
           rate_unit: Database["public"]["Enums"]["rate_unit"] | null
           technician_id: string
+          worker_factor: number | null
         }
         Insert: {
           agreed_rate?: number | null
@@ -1239,6 +1297,7 @@ export type Database = {
           project_item_id: string
           rate_unit?: Database["public"]["Enums"]["rate_unit"] | null
           technician_id: string
+          worker_factor?: number | null
         }
         Update: {
           agreed_rate?: number | null
@@ -1249,6 +1308,7 @@ export type Database = {
           project_item_id?: string
           rate_unit?: Database["public"]["Enums"]["rate_unit"] | null
           technician_id?: string
+          worker_factor?: number | null
         }
         Relationships: [
           {
@@ -1324,6 +1384,7 @@ export type Database = {
       project_items: {
         Row: {
           takeoff: Json
+          trade_takeoffs: Json
           catalog_item_id: string | null
           created_at: string
           description: string | null
@@ -1345,6 +1406,7 @@ export type Database = {
         }
         Insert: {
           takeoff?: Json
+          trade_takeoffs?: Json
           catalog_item_id?: string | null
           created_at?: string
           description?: string | null
@@ -1366,6 +1428,7 @@ export type Database = {
         }
         Update: {
           takeoff?: Json
+          trade_takeoffs?: Json
           catalog_item_id?: string | null
           created_at?: string
           description?: string | null
@@ -1520,6 +1583,7 @@ export type Database = {
           budget: number | null
           budget_type: Database["public"]["Enums"]["budget_type"] | null
           client_id: string
+          concrete_supervision: boolean
           created_at: string
           default_treasury_id: string | null
           description: string | null
@@ -1528,6 +1592,7 @@ export type Database = {
           id: string
           image_path: string | null
           location: string | null
+          materials_percentage: number | null
           name: string
           notes: string | null
           project_type: Database["public"]["Enums"]["project_type"]
@@ -1542,6 +1607,7 @@ export type Database = {
           budget?: number | null
           budget_type?: Database["public"]["Enums"]["budget_type"] | null
           client_id: string
+          concrete_supervision?: boolean
           created_at?: string
           default_treasury_id?: string | null
           description?: string | null
@@ -1550,6 +1616,7 @@ export type Database = {
           id?: string
           image_path?: string | null
           location?: string | null
+          materials_percentage?: number | null
           name: string
           notes?: string | null
           project_type: Database["public"]["Enums"]["project_type"]
@@ -1564,6 +1631,7 @@ export type Database = {
           budget?: number | null
           budget_type?: Database["public"]["Enums"]["budget_type"] | null
           client_id?: string
+          concrete_supervision?: boolean
           created_at?: string
           default_treasury_id?: string | null
           description?: string | null
@@ -1572,6 +1640,7 @@ export type Database = {
           id?: string
           image_path?: string | null
           location?: string | null
+          materials_percentage?: number | null
           name?: string
           notes?: string | null
           project_type?: Database["public"]["Enums"]["project_type"]
@@ -1785,36 +1854,39 @@ export type Database = {
       }
       supplier_payment_allocations: {
         Row: {
+          advance_transfer_id: string | null
           amount: number
           created_at: string
           created_by: string | null
           id: string
           payment_id: string
-          purchase_id: string
+          purchase_id: string | null
           reversal_reason: string | null
           reversed_at: string | null
           reversed_by: string | null
           status: Database["public"]["Enums"]["record_status"]
         }
         Insert: {
+          advance_transfer_id?: string | null
           amount: number
           created_at?: string
           created_by?: string | null
           id?: string
           payment_id: string
-          purchase_id: string
+          purchase_id?: string | null
           reversal_reason?: string | null
           reversed_at?: string | null
           reversed_by?: string | null
           status?: Database["public"]["Enums"]["record_status"]
         }
         Update: {
+          advance_transfer_id?: string | null
           amount?: number
           created_at?: string
           created_by?: string | null
           id?: string
           payment_id?: string
-          purchase_id?: string
+          purchase_id?: string | null
           reversal_reason?: string | null
           reversed_at?: string | null
           reversed_by?: string | null
@@ -1922,6 +1994,7 @@ export type Database = {
       }
       supplier_payments: {
         Row: {
+          advance_transfer_id: string | null
           amount: number
           created_at: string
           created_by: string | null
@@ -1940,6 +2013,7 @@ export type Database = {
           treasury_id: string
         }
         Insert: {
+          advance_transfer_id?: string | null
           amount: number
           created_at?: string
           created_by?: string | null
@@ -1958,6 +2032,7 @@ export type Database = {
           treasury_id: string
         }
         Update: {
+          advance_transfer_id?: string | null
           amount?: number
           created_at?: string
           created_by?: string | null
@@ -3342,6 +3417,23 @@ export type Database = {
       save_treasury: {
         Args: { p_document: Json }
         Returns: string
+      }
+      transfer_party_advance: {
+        Args: {
+          p_amount: number
+          p_date: string
+          p_from_project_id: string
+          p_key: string
+          p_notes?: string
+          p_party_id: string
+          p_party_kind: string
+          p_to_project_id: string
+        }
+        Returns: string
+      }
+      reverse_advance_transfer: {
+        Args: { p_reason: string; p_transfer_id: string }
+        Returns: undefined
       }
       transfer_between_treasuries: {
         Args: {

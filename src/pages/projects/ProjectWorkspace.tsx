@@ -99,7 +99,7 @@ export function ProjectWorkspace() {
             <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
               <span>
                 {projectTypeLabels[p.project_type]}
-                {p.project_type === 'finishing' && p.finishing_percentage !== null ? ` · نسبة الشركة ${p.finishing_percentage}%` : ''}
+                {p.project_type === 'finishing' && p.finishing_percentage !== null ? ` · إشراف ${p.finishing_percentage}%${Number(p.materials_percentage) > 0 ? ` · توفير مواد ${p.materials_percentage}%` : ''}` : p.concrete_supervision ? ' · إشراف على الأعمال الخرسانية' : ''}
               </span>
               <Link to={`/clients/${p.client_id}`} className="flex items-center gap-1 hover:text-accent hover:underline">
                 <User className="size-3.5" />

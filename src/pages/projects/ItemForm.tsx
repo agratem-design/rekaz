@@ -1,6 +1,7 @@
 import { useAutomaticDraft } from '@/lib/formDrafts'
 import { TakeoffEditor, blankLine, fromStored, takeoffTotal, toStored, type Dim, type TakeoffLine } from '@/components/TakeoffEditor'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { TradeTakeoffEditor, blankTradeRow, fromStoredTrade, toStoredTrade, tradeLabels, tradeTotal, tradeUnits, type StoredTrade, type TradeKind, type TradeRow } from '@/pages/billing/TradeTakeoff'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { EntryCard, EntryDetails, EntryLayout } from '@/components/EntryWorkspace'
@@ -22,7 +23,10 @@ type Form = {
   quantity: string
   unit_price: string
   engineer_id: string
+  trades: Record<TradeKind, TradeRow[]>
 }
+
+const tradeKinds: TradeKind[] = ['rebar', 'formwork']
 
 export function useCatalog() {
   return useQuery({
@@ -71,6 +75,7 @@ export function ItemForm({ open, onClose, projectId, item, defaultPhase, nextOrd
             cubic_factor: String(item.cubic_factor ?? 1),
             unit_price: String(item.unit_price),
             engineer_id: item.engineer_id ?? '',
+            trades: initialTrades(item),
           }
         : blank(defaultPhase),
     )
@@ -95,6 +100,7 @@ export function ItemForm({ open, onClose, projectId, item, defaultPhase, nextOrd
     setErrors((e) => {
       const n = { ...e }
       for (const k of Object.keys(patch)) delete n[k]
+      if ('trades' in patch) for (const k of tradeKinds) delete n[`trade_${k}`]
       return n
     })
   }
@@ -114,6 +120,7 @@ export function ItemForm({ open, onClose, projectId, item, defaultPhase, nextOrd
         quantity,
         unit_price: Number(form.unit_price) || 0,
         engineer_id: form.engineer_id || null,
+        trade_takeoffs: Object.fromEntries(tradeKinds.filter((k) => form.trades[k].length).map((k) => [k, toStoredTrade(k, form.trades[k])])),
       }
       const { error } = item
         ? await supabase.from('project_items').update(row).eq('id', item.id)
@@ -147,12 +154,13 @@ export function ItemForm({ open, onClose, projectId, item, defaultPhase, nextOrd
     if (!(quantity > 0) || !Number.isFinite(quantity)) e.quantity = 'كمية غير صحيحة'
     if (hasTakeoff && computed === null) e.takeoff = 'أكمل العدد والأبعاد في كل سطر حصر'
     else if (hasTakeoff && !(computed! > 0)) e.takeoff = 'مجموع الحصر بعد الخصومات يجب أن يكون موجباً'
+    for (const k of tradeKinds) if (form.trades[k].length && tradeTotal(k, form.trades[k]) === null) e[`trade_${k}`] = 'أكمل العدد والطول' + (k === 'formwork' ? ' والعرض' : '') + ' في كل سطر'
     if (form.unit_price === '' || !Number.isFinite(Number(form.unit_price)) || Number(form.unit_price) < 0) e.unit_price = 'سعر غير صحيح'
     setErrors(e)
     if (!Object.keys(e).length) { saving.current = true; save.mutate() }
   }
 
-  useAutomaticDraft(`item:${projectId}:${item?.id??'new'}:${defaultPhase??''}`, open, { form }, dirty, (saved) => { setForm({ ...blank(), ...saved.form, takeoff: saved.form.takeoff ?? [] }); setDirty(true) })
+  useAutomaticDraft(`item:${projectId}:${item?.id??'new'}:${defaultPhase??''}`, open, { form }, dirty, (saved) => { setForm({ ...blank(), ...saved.form, takeoff: saved.form.takeoff ?? [], trades: saved.form.trades ?? { rebar: [], formwork: [] } }); setDirty(true) })
 
   return (
     <SidePanel open={open} workspace title={item ? 'تعديل بند' : 'إضافة بنود المرحلة'}
@@ -208,6 +216,20 @@ export function ItemForm({ open, onClose, projectId, item, defaultPhase, nextOrd
                 : <Button variant="secondary" size="sm" onClick={() => set({ takeoff: [blankLine()] })}>بدء الحصر التفصيلي بدل الكمية المباشرة</Button>}
               {hasTakeoff && <p className="text-xs leading-6 text-muted">كمية كل عنصر = العدد × الأبعاد × معامله (المعامل رقم يختصر معادلة العنصر). الكمية الأصلية = مجموع الحصر{Number(unit?.factor ?? 1) !== 1 ? ` × معامل الوحدة ${unit?.factor}` : ''}، ثم الكمية النهائية = الكمية الأصلية × معامل التكعيب العام للبند (اتركه 1 إن وضعت المعاملات في الأسطر). احذف كل الأسطر للعودة إلى الكمية المباشرة.</p>}
             </EntryCard>
+            <EntryCard title="مراحل البند: حصر الحداد والنجار (اختياري)" description="حصر كل مرحلة داخل البند. يُحسب لكل فني معيّن على البند حسب تخصصه (حداد أو نجار) بمعامله الخاص، ويمكن نقله إلى بند فاتورة الزبون.">
+              {tradeKinds.map((k) => (
+                <div key={k} className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-semibold">{tradeLabels[k]}{form.trades[k].length > 0 && <span className="font-normal text-muted"> · {tradeTotal(k, form.trades[k]) ?? '—'} {tradeUnits[k]}</span>}</span>
+                    {form.trades[k].length === 0
+                      ? <Button variant="secondary" size="sm" onClick={() => set({ trades: { ...form.trades, [k]: [blankTradeRow()] } })}>إضافة {tradeLabels[k]}</Button>
+                      : <Button variant="ghost" size="sm" onClick={() => set({ trades: { ...form.trades, [k]: [] } })}>إزالة</Button>}
+                  </div>
+                  {form.trades[k].length > 0 && <TradeTakeoffEditor kind={k} rows={form.trades[k]} onChange={(rows) => set({ trades: { ...form.trades, [k]: rows } })} />}
+                  {errors[`trade_${k}`] && <p role="alert" className="text-xs text-red-600">{errors[`trade_${k}`]}</p>}
+                </div>
+              ))}
+            </EntryCard>
             <EntryDetails title="الوصف والمهندس المسؤول (اختياري)">
               <Field label="المهندس المسؤول"><Select value={form.engineer_id} onChange={(e) => set({ engineer_id: e.target.value })}><option value="">غير محدد</option>{(engineers.data ?? []).map((en) => <option key={en.id} value={en.id}>{en.name}</option>)}</Select></Field>
               <Field label="الوصف"><Textarea value={form.description} onChange={(e) => set({ description: e.target.value })} /></Field>
@@ -221,7 +243,12 @@ export function ItemForm({ open, onClose, projectId, item, defaultPhase, nextOrd
 }
 
 function blank(phase?: string): Form {
-  return { catalog_item_id: '', name: '', description: '', phase_id: phase ?? '', unit_id: '', takeoff: [], cubic_factor: '1', quantity: '', unit_price: '', engineer_id: '' }
+  return { catalog_item_id: '', name: '', description: '', phase_id: phase ?? '', unit_id: '', takeoff: [], cubic_factor: '1', quantity: '', unit_price: '', engineer_id: '', trades: { rebar: [], formwork: [] } }
+}
+
+function initialTrades(item: Item): Record<TradeKind, TradeRow[]> {
+  const t = (item.trade_takeoffs ?? {}) as Partial<Record<TradeKind, StoredTrade>>
+  return { rebar: t.rebar ? fromStoredTrade(t.rebar) : [], formwork: t.formwork ? fromStoredTrade(t.formwork) : [] }
 }
 
 // البنود القديمة ذات الأبعاد الواحدة تتحول إلى سطر حصر واحد عند التعديل

@@ -252,7 +252,8 @@ function ProjectCard({ p, finance, menu }: { p: ProjectWithFin; finance: boolean
             <Badge tone={projectStatusTone[p.status]} dot>
               {projectStatusLabels[p.status]}
             </Badge>
-            {p.project_type === 'finishing' && p.finishing_percentage !== null && <Badge tone="sand">نسبة الشركة {p.finishing_percentage}%</Badge>}
+            {p.project_type === 'finishing' && p.finishing_percentage !== null && <Badge tone="sand">إشراف {p.finishing_percentage}%{Number(p.materials_percentage) > 0 ? ` · مواد ${p.materials_percentage}%` : ''}</Badge>}
+            {p.project_type === 'contracting' && p.concrete_supervision && <Badge tone="blue">إشراف خرساني</Badge>}
           </div>
           <h3 className="mt-1.5 truncate text-base font-semibold">{p.name}</h3>
           <div className="mt-0.5 flex items-center gap-1 text-xs text-muted">

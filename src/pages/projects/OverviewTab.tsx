@@ -17,7 +17,7 @@ export function OverviewTab({ p, onReceipt }: { p: ProjectDetail; onReceipt: () 
   const { hasRole } = useAuth()
   const finance = hasRole('admin', 'accountant')
   const invoices = useCustomerInvoices({ projectId: p.id })
-  const issued = invoices.data?.some((r) => r.status === 'posted' && r.document_type !== 'summary')
+  const issued = invoices.data?.some((r) => r.status === 'posted' && r.document_type !== 'summary' && r.document_type !== 'company_expense')
   const phases = usePhases(p.id)
   const items = useQuery({
     queryKey: ['project_items', p.id],
@@ -56,7 +56,7 @@ export function OverviewTab({ p, onReceipt }: { p: ProjectDetail; onReceipt: () 
           {contracting ? (
             <StatCard icon={Scale} label="القيمة المتفق عليها مع الزبون" value={<Money value={f.client_obligation} />} hint={issued ? 'من فواتير الزبون المصدرة، وتشمل المطالبات والرصيد السابق' : Number(f.contracts_total) > 0 ? 'من العقود المعتمدة' : 'من مجموع بنود المقاولات'} />
           ) : (
-            <StatCard icon={Scale} label="إجمالي استحقاق الزبون" value={<Money value={f.client_obligation} />} hint={issued ? 'من فاتورة التشطيب المصدرة، مستقلة عن سلف العمال' : `التكلفة + نسبة ${p.finishing_percentage ?? 0}%`} />
+            <StatCard icon={Scale} label="إجمالي استحقاق الزبون" value={<Money value={f.client_obligation} />} hint={issued ? 'من فاتورة التشطيب المصدرة، مستقلة عن سلف العمال' : `التكلفة + إشراف ${p.finishing_percentage ?? 0}%${Number(p.materials_percentage) > 0 ? ` + توفير مواد ${p.materials_percentage}%` : ''}`} />
           )}
           <StatCard icon={Banknote} label="التكلفة المباشرة" value={<Money value={f.direct_cost} />} tone="blue" hint="مواد وخدمات وعمالة ومصروفات" />
           {contracting ? (
