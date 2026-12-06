@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUpFromLine, Banknote, Building, Landmark, Pencil, Plus, Power, Printer, ScrollText, Wallet } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, ArrowUpFromLine, Banknote, Building, Landmark, Pencil, Plus, Power, Printer, ScrollText, Wallet } from 'lucide-react'
+import { TreasuryLoansCard, loanPosition, useTreasuryLoans } from '@/components/TreasuryLoans'
 import { openPrint, sourcePrintKind } from '@/print/open'
 import { toast } from 'sonner'
 import { useAuth } from '@/auth/AuthProvider'
@@ -14,6 +15,7 @@ import { errorMessage, supabase, type Tables, type Views } from '@/lib/supabase'
 
 // النماذج المالية تُحمَّل عند أول صرف فقط، فهذه الصفحة ضمن الحزمة الأساسية
 const PaymentChooser = lazy(() => import('./payments/PaymentChooser').then((m) => ({ default: m.PaymentChooser })))
+const TransferForm = lazy(() => import('./TransfersPage').then((m) => ({ default: m.TransferForm })))
 
 type Treasury = Tables<'treasuries'>
 type Form = Partial<Treasury> & { opening?: string; opening_date?: string }
@@ -44,6 +46,13 @@ export function TreasuriesPage() {
   const [statementOf, setStatementOf] = useState<Views<'treasury_balances'> | null>(null)
   const [paying, setPaying] = useState<{ treasuryId?: string } | null>(null)
   const [chooserLoaded, setChooserLoaded] = useState(false)
+  const [moving, setMoving] = useState<{ from?: string; to?: string; repay?: number } | null>(null)
+  const [transferLoaded, setTransferLoaded] = useState(false)
+  const move = (m: { from?: string; to?: string; repay?: number }) => {
+    setTransferLoaded(true)
+    setMoving(m)
+  }
+  const loans = useTreasuryLoans()
   const pay = (treasuryId?: string) => {
     setChooserLoaded(true)
     setPaying({ treasuryId })
@@ -91,7 +100,11 @@ export function TreasuriesPage() {
       actions={
         canWrite && (
           <>
-            <Button onClick={() => pay()}>
+            <Button onClick={() => move({})}>
+              <ArrowLeftRight className="size-4" />
+              تحويل إلى خزينة أخرى
+            </Button>
+            <Button variant="secondary" onClick={() => pay()}>
               <ArrowUpFromLine className="size-4" />
               صرف من الخزينة
             </Button>
@@ -145,6 +158,7 @@ export function TreasuriesPage() {
     <div>
       {header}
       {rows.some((r) => r.balance < 0) && <div role="status" className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm leading-7 text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100"><p className="font-semibold">أرصدة تحتاج تسوية ومراجعة</p><p>المبالغ المصروفة المسجلة أعلى من الوارد في بعض الخزائن. الرصيد السالب لا يمثل تمويلاً أو تحصيلاً من الزبون؛ راجع الحركات والتمويل والأرصدة السابقة.</p><ul className="mt-2 space-y-1">{rows.filter((r) => r.balance < 0).map((r) => <li key={r.id} className="flex flex-wrap justify-between gap-2"><span>{r.name}</span><Money value={r.balance} /></li>)}</ul></div>}
+      <TreasuryLoansCard className="mb-5" loans={loans.data ?? []} name={(id) => rows.find((r) => r.id === id)?.name ?? ''} onRepay={canWrite ? (l) => move({ from: l.borrower_id, to: l.lender_id, repay: l.outstanding }) : undefined} />
       <div className="mb-5 grid grid-cols-3 gap-2 sm:gap-3">
         <StatCard icon={Landmark} label="إجمالي الأرصدة" value={<Money value={total} />} />
         <StatCard icon={Wallet} label="الخزائن النقدية" value={<span className="num">{rows.filter((r) => r.kind === 'cash').length}</span>} tone="sand" />
@@ -190,6 +204,15 @@ export function TreasuriesPage() {
                           {t.bank_name ? ` · ${t.bank_name}` : ''}
                           {!t.is_active && ' · موقوفة'}
                         </div>
+                        {(() => {
+                          const pos = loanPosition(loans.data ?? [], t.id)
+                          return (pos.owes > 0 || pos.owed > 0) && (
+                            <div className="mt-1 flex flex-wrap gap-1.5">
+                              {pos.owes > 0 && <Badge tone="amber">عليها سلفة <Money value={pos.owes} /></Badge>}
+                              {pos.owed > 0 && <Badge tone="green">لها سلفة <Money value={pos.owed} /></Badge>}
+                            </div>
+                          )
+                        })()}
                       </div>
                       <Money value={t.balance} className="font-medium" />
                       <div className="ms-auto flex items-center">
@@ -197,7 +220,9 @@ export function TreasuriesPage() {
                         <ScrollText className="size-4" />
                       </Button>
                       {canWrite && (
-                        <><Button variant="ghost" size="icon" className="size-8" aria-label={`صرف من ${t.name}`} title="صرف من هذه الخزينة" disabled={!t.is_active} onClick={() => pay(t.id)}>
+                        <><Button variant="ghost" size="icon" className="size-8" aria-label={`تحويل من ${t.name} إلى خزينة أخرى`} title="تحويل من هذه الخزينة إلى خزينة أخرى" disabled={!t.is_active} onClick={() => move({ from: t.id })}>
+                          <ArrowLeftRight className="size-4" />
+                        </Button><Button variant="ghost" size="icon" className="size-8" aria-label={`صرف من ${t.name}`} title="صرف من هذه الخزينة" disabled={!t.is_active} onClick={() => pay(t.id)}>
                           <ArrowUpFromLine className="size-4" />
                         </Button><Button
                           variant="ghost"
@@ -314,6 +339,11 @@ export function TreasuriesPage() {
       <SidePanel open={statementOf !== null} size="lg" title={`كشف ${statementOf?.name ?? ''}`} description="كل الحركات والرصيد بعد كل حركة" onClose={() => setStatementOf(null)}>
         {statementOf && <Statement treasuryId={statementOf.treasury_id!} />}
       </SidePanel>
+      {transferLoaded && (
+        <Suspense fallback={null}>
+          <TransferForm open={moving !== null} fromId={moving?.from} toId={moving?.to} defaultKind={moving?.repay ? 'repayment' : undefined} defaultAmount={moving?.repay} onClose={() => setMoving(null)} />
+        </Suspense>
+      )}
       {chooserLoaded && (
         <Suspense fallback={null}>
           <PaymentChooser open={paying !== null} treasuryId={paying?.treasuryId} onClose={() => setPaying(null)} />
@@ -330,6 +360,17 @@ function Statement({ treasuryId }: { treasuryId: string }) {
       const { data, error } = await supabase.from('treasury_entries').select('*').eq('treasury_id', treasuryId).order('entry_date').order('created_at')
       if (error) throw error
       return data
+    },
+  })
+  // تفاصيل التحويلات: الخزينة الأخرى ونوع العملية (تحويل/سلفة/سداد) لتوضيح كل حركة
+  const transfers = useQuery({
+    queryKey: ['transfers', 'statement'],
+    queryFn: async () => {
+      const [t, n] = await Promise.all([supabase.from('transfers').select('id, kind, from_treasury_id, to_treasury_id, notes'), supabase.from('treasuries').select('id, name')])
+      if (t.error) throw t.error
+      if (n.error) throw n.error
+      const names = new Map(n.data.map((x) => [x.id, x.name]))
+      return new Map(t.data.map((x) => [x.id, { ...x, fromName: names.get(x.from_treasury_id) ?? '', toName: names.get(x.to_treasury_id) ?? '' }]))
     },
   })
   const [from, setFrom] = useState('')
@@ -393,7 +434,8 @@ function Statement({ treasuryId }: { treasuryId: string }) {
             <tr>
               <th className="px-5 py-2 text-right font-semibold">التاريخ</th>
               <th className="py-2 text-right font-semibold">البيان</th>
-              <th className="py-2 text-left font-semibold">المبلغ</th>
+              <th className="py-2 text-left font-semibold">وارد</th>
+              <th className="py-2 ps-3 text-left font-semibold">صادر</th>
               <th className="px-5 py-2 text-left font-semibold">الرصيد</th>
             </tr>
           </thead>
@@ -402,6 +444,23 @@ function Statement({ treasuryId }: { treasuryId: string }) {
               <tr key={e.id} className="border-t border-line align-top">
                 <td className="num px-5 py-2.5 whitespace-nowrap text-muted">{formatDate(e.entry_date)}</td>
                 <td className="py-2.5">
+                  {e.source_type === 'transfer' && transfers.data?.get(e.source_id) ? (() => {
+                    const t = transfers.data.get(e.source_id)!
+                    const out = e.direction === 'out'
+                    const other = out ? t.toName : t.fromName
+                    const text = t.kind === 'loan' ? (out ? `سلفة لخزينة ${other}` : `سلفة من خزينة ${other}`) : t.kind === 'repayment' ? (out ? `سداد سلفة إلى ${other}` : `استرداد سلفة من ${other}`) : out ? `تحويل إلى ${other}` : `تحويل من ${other}`
+                    return (
+                      <>
+                        <button type="button" className="inline-flex items-center gap-1.5 text-right font-medium hover:text-brand-700 hover:underline dark:hover:text-brand-300" title="عرض إشعار التحويل" onClick={() => openPrint('transfer', e.source_id)}>
+                          {out ? <ArrowLeft className="size-3.5 text-faint" /> : <ArrowLeftRight className="size-3.5 text-faint" />}
+                          {text}
+                        </button>
+                        {t.kind !== 'transfer' && <span className="ms-1.5"><Badge tone={t.kind === 'loan' ? 'amber' : 'green'}>{t.kind === 'loan' ? 'سلفة' : 'سداد'}</Badge></span>}
+                        {e.reverses_entry_id && <span className="ms-1 text-xs text-red-600">(قيد عكسي)</span>}
+                        {t.notes && <div className="text-xs text-muted">{t.notes}</div>}
+                      </>
+                    )
+                  })() : <>
                   {sourcePrintKind[e.source_type] ? (
                     <button type="button" className="text-right hover:text-brand-700 hover:underline dark:hover:text-brand-300" title="عرض المستند المصدر" onClick={() => openPrint(sourcePrintKind[e.source_type], e.source_id)}>
                       {sourceLabels[e.source_type] ?? e.source_type}
@@ -411,9 +470,13 @@ function Statement({ treasuryId }: { treasuryId: string }) {
                   )}
                   {e.reverses_entry_id && <span className="ms-1 text-xs text-red-600">(قيد عكسي)</span>}
                   {e.memo && e.memo !== sourceLabels[e.source_type] && <div className="text-xs text-muted">{e.memo}</div>}
+                  </>}
                 </td>
                 <td className="py-2.5 text-left">
-                  <Money value={e.signed} signed className={e.signed > 0 ? 'text-olive-700 dark:text-olive-400' : undefined} />
+                  {e.signed > 0 ? <Money value={e.signed} className="font-medium text-olive-700 dark:text-olive-400" /> : <span className="text-faint">—</span>}
+                </td>
+                <td className="py-2.5 ps-3 text-left">
+                  {e.signed < 0 ? <Money value={-e.signed} className="font-medium text-red-700 dark:text-red-400" /> : <span className="text-faint">—</span>}
                 </td>
                 <td className="px-5 py-2.5 text-left">
                   <Money value={e.running} />
